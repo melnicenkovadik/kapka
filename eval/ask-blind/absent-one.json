@@ -1,0 +1,122 @@
+[
+ {
+  "text": "де в мене телефон електрика, той що проводку міняв",
+  "near": true,
+  "topic": "electrician",
+  "nearest": "n17"
+ },
+ {
+  "text": "ведучий або діджей на весілля, я когось записувала?",
+  "near": true,
+  "topic": "wedding DJ or host",
+  "nearest": "n11"
+ },
+ {
+  "text": "обручки, які розміри і в якого ювеліра",
+  "near": true,
+  "topic": "wedding rings",
+  "nearest": "n20"
+ },
+ {
+  "text": "папуга, чим годувати",
+  "near": true,
+  "topic": "parrot",
+  "nearest": "n66"
+ },
+ {
+  "text": "какой у мамы сахар в крови был, я же записывала с глюкометра",
+  "near": true,
+  "topic": "mother's blood sugar",
+  "nearest": "n25"
+ },
+ {
+  "text": "полуниця, коли садити і який сорт брали",
+  "near": true,
+  "topic": "strawberries",
+  "nearest": "n22"
+ },
+ {
+  "text": "накладні вії для солісток, де замовляла",
+  "near": true,
+  "topic": "false eyelashes",
+  "nearest": "n51"
+ },
+ {
+  "text": "тормозные колодки сколько стоили",
+  "near": true,
+  "topic": "brake pads",
+  "nearest": "n08"
+ },
+ {
+  "text": "пластикові вікна на дачу, хто міряв і скільки просив",
+  "near": true,
+  "topic": "plastic windows",
+  "nearest": "n18"
+ },
+ {
+  "text": "знайди рецепт сирників",
+  "near": true,
+  "topic": "syrnyky recipe",
+  "nearest": "n16"
+ },
+ {
+  "text": "шахи, дебюти які я хотіла вивчити",
+  "near": false,
+  "topic": "chess",
+  "nearest": ""
+ },
+ {
+  "text": "find everything about crypto, bitcoin and that wallet",
+  "near": false,
+  "topic": "cryptocurrency",
+  "nearest": ""
+ },
+ {
+  "text": "что я писала про горные лыжи и Буковель",
+  "near": false,
+  "topic": "skiing",
+  "nearest": ""
+ },
+ {
+  "text": "покажи все про телескоп, які планети в нього видно",
+  "near": false,
+  "topic": "telescope",
+  "nearest": ""
+ },
+ {
+  "text": "дрон",
+  "near": false,
+  "topic": "drone",
+  "nearest": ""
+ },
+ {
+  "text": "ескіз татуювання на запʼясті, де я про це писала",
+  "near": false,
+  "topic": "tattoo",
+  "nearest": ""
+ },
+ {
+  "text": "3d printer settings",
+  "near": false,
+  "topic": "3D printer",
+  "nearest": ""
+ },
+ {
+  "text": "где заметка про уроки верховой езды, там конюшня была какая-то",
+  "near": false,
+  "topic": "horse riding",
+  "nearest": ""
+ },
+ {
+  "text": "квитки на футбол, сектор і місця",
+  "near": false,
+  "topic": "football tickets",
+  "nearest": ""
+ },
+ {
+  "text": "робот пылесос какую модель мне советовали",
+  "near": false,
+  "topic": "robot vacuum cleaner",
+  "nearest": ""
+ }
+]

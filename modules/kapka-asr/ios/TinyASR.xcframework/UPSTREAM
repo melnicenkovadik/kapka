@@ -1,0 +1,2 @@
+https://github.com/dkaraush/tinyasr 39021c5372df3d311c9968583c60331e03ab097b
+Changed by Kapka, 24 December 2026: patches/half-hours.patch in modules/kapka-asr (src/times.rs and its callers).

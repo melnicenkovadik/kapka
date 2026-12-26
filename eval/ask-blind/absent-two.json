@@ -1,0 +1,122 @@
+[
+ {
+  "text": "washing machine wont drain, did I write down who fixes them",
+  "near": true,
+  "topic": "washing machine repair",
+  "nearest": "n47"
+ },
+ {
+  "text": "як обрізати яблуню, десь було",
+  "near": true,
+  "topic": "apple tree pruning",
+  "nearest": "n26"
+ },
+ {
+  "text": "inflatable boat, what size was I looking at",
+  "near": true,
+  "topic": "inflatable boat",
+  "nearest": "n29"
+ },
+ {
+  "text": "Sofia piano lessons",
+  "near": true,
+  "topic": "piano lessons",
+  "nearest": "n25"
+ },
+ {
+  "text": "слуховий апарат для мами, що казали",
+  "near": true,
+  "topic": "mother's hearing aid",
+  "nearest": "n30"
+ },
+ {
+  "text": "скол на лобовом стекле, где чинить и почём",
+  "near": true,
+  "topic": "windscreen chip repair",
+  "nearest": "n52"
+ },
+ {
+  "text": "find me the stuff about british citizenship, the life in the uk test and that",
+  "near": true,
+  "topic": "British citizenship test",
+  "nearest": "n43"
+ },
+ {
+  "text": "keeping hens on the plot, how many are we alowed",
+  "near": true,
+  "topic": "keeping hens",
+  "nearest": "n26"
+ },
+ {
+  "text": "what did I put about my work pension, how much goes in each month",
+  "near": true,
+  "topic": "work pension",
+  "nearest": "n48"
+ },
+ {
+  "text": "рецепт холодцю",
+  "near": true,
+  "topic": "kholodets (meat jelly) recipe",
+  "nearest": "n04"
+ },
+ {
+  "text": "guitar chords for that song",
+  "near": false,
+  "topic": "guitar chords",
+  "nearest": ""
+ },
+ {
+  "text": "poker night, who owes what for the chips and who is hosting",
+  "near": false,
+  "topic": "poker night",
+  "nearest": ""
+ },
+ {
+  "text": "вʼязання, схема светра і скільки треба пряжі",
+  "near": false,
+  "topic": "knitting pattern",
+  "nearest": ""
+ },
+ {
+  "text": "гончарный кружок, где это и сколько стоит занятие",
+  "near": false,
+  "topic": "pottery class",
+  "nearest": ""
+ },
+ {
+  "text": "where did I write about the meteor shower",
+  "near": false,
+  "topic": "meteor shower",
+  "nearest": ""
+ },
+ {
+  "text": "cricket tickets headingley",
+  "near": false,
+  "topic": "cricket tickets",
+  "nearest": ""
+ },
+ {
+  "text": "покажи всё про дедушкину коллекцию марок",
+  "near": false,
+  "topic": "stamp collection",
+  "nearest": ""
+ },
+ {
+  "text": "чи я щось писав про дрон, які там правила польотів",
+  "near": false,
+  "topic": "drone",
+  "nearest": ""
+ },
+ {
+  "text": "laptop is dead slow, show me anything I saved about fixing it",
+  "near": false,
+  "topic": "slow laptop",
+  "nearest": ""
+ },
+ {
+  "text": "билеты на балет",
+  "near": false,
+  "topic": "ballet tickets",
+  "nearest": ""
+ }
+]

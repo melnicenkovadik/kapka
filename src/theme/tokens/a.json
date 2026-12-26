@@ -1,0 +1,125 @@
+{
+  "id": "a",
+  "name": "Moss",
+  "mood": "Plain grey stones, one green slime, one ripe berry",
+  "font": {
+    "display": "Geologica",
+    "body": "Golos Text",
+    "mono": "JetBrains Mono"
+  },
+  "radius": {
+    "sm": 8,
+    "md": 14,
+    "lg": 20,
+    "xl": 28,
+    "pill": 999
+  },
+  "space": {
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "xxl": 32
+  },
+  "type": {
+    "display": {
+      "size": 31,
+      "weight": "600",
+      "lineHeight": 37
+    },
+    "title": {
+      "size": 26,
+      "weight": "600",
+      "lineHeight": 32
+    },
+    "heading": {
+      "size": 19,
+      "weight": "600",
+      "lineHeight": 24
+    },
+    "body": {
+      "size": 16,
+      "weight": "400",
+      "lineHeight": 23
+    },
+    "label": {
+      "size": 14,
+      "weight": "500",
+      "lineHeight": 18
+    },
+    "caption": {
+      "size": 13,
+      "weight": "400",
+      "lineHeight": 17
+    }
+  },
+  "light": {
+    "bg": "#F5F6F3",
+    "surface": "#FFFFFF",
+    "surfaceAlt": "#E9ECE6",
+    "elevated": "#FFFFFF",
+    "border": "#D3D8CF",
+    "text": "#1A211C",
+    "textMuted": "#465049",
+    "textFaint": "#5A645D",
+    "accent": "#1D6440",
+    "accentText": "#FFFFFF",
+    "accentSoft": "#DDEBDD",
+    "mark": "#1D6440",
+    "markText": "#FFFFFF",
+    "accent2": "#A83562",
+    "success": "#1F6B3A",
+    "warning": "#7E5200",
+    "danger": "#B3261E",
+    "record": "#B52C5E",
+    "tabBar": "#FFFFFF",
+    "tabActive": "#1A211C",
+    "tabInactive": "#465049",
+    "overlay": "rgba(20,26,22,0.46)",
+    "slimeBody": "#74C257",
+    "slimeBodyDeep": "#3A8C45",
+    "slimeHighlight": "#E2F8BE",
+    "slimeFace": "#10301B"
+  },
+  "dark": {
+    "bg": "#141614",
+    "surface": "#1D201E",
+    "surfaceAlt": "#282C29",
+    "elevated": "#2A2F2B",
+    "border": "#3D443F",
+    "text": "#EDF0EC",
+    "textMuted": "#BCC4BD",
+    "textFaint": "#9FA8A1",
+    "accent": "#93D59B",
+    "accentText": "#0E2516",
+    "accentSoft": "#26402F",
+    "mark": "#93D59B",
+    "markText": "#0E2516",
+    "accent2": "#EE92B2",
+    "success": "#8AD69A",
+    "warning": "#EBBE62",
+    "danger": "#FF9C91",
+    "record": "#EE6A93",
+    "tabBar": "#2A2F2B",
+    "tabActive": "#EDF0EC",
+    "tabInactive": "#BCC4BD",
+    "overlay": "rgba(6,8,7,0.64)",
+    "slimeBody": "#7FCB60",
+    "slimeBodyDeep": "#3B8A49",
+    "slimeHighlight": "#E6FAC6",
+    "slimeFace": "#0D2816"
+  },
+  "shadow": {
+    "card": {
+      "y": 8,
+      "blur": 28,
+      "opacity": 0.14
+    }
+  },
+  "motion": {
+    "fast": 160,
+    "base": 260,
+    "slow": 460
+  }
+}

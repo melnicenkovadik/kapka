@@ -1,0 +1,51 @@
+[
+  {
+    "id": "ink",
+    "name": {
+      "en": "Ink",
+      "uk": "Чорнило"
+    }
+  },
+  {
+    "id": "moss",
+    "name": {
+      "en": "Moss",
+      "uk": "Мох"
+    }
+  },
+  {
+    "id": "compote",
+    "name": {
+      "en": "Compote",
+      "uk": "Компот"
+    }
+  },
+  {
+    "id": "paper",
+    "name": {
+      "en": "Paper",
+      "uk": "Папір"
+    }
+  },
+  {
+    "id": "night",
+    "name": {
+      "en": "Night light",
+      "uk": "Нічник"
+    }
+  },
+  {
+    "id": "listener",
+    "name": {
+      "en": "Listener",
+      "uk": "Слухач"
+    }
+  },
+  {
+    "id": "tide",
+    "name": {
+      "en": "Tide",
+      "uk": "Приплив"
+    }
+  }
+]

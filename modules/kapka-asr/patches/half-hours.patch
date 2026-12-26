@@ -1,0 +1,569 @@
+diff --git a/src/context.rs b/src/context.rs
+index b207410..fd0bedc 100644
+--- a/src/context.rs
++++ b/src/context.rs
+@@ -33,6 +33,8 @@ pub struct ContextGraph {
+     nodes: Vec<Node>,
+     /// Fast O(1) root transition table indexed by token id (`0` = no root edge).
+     root: Vec<u16>,
++    /// Nothing but the sequences of the graph may be written.
++    strict: bool,
+ }
+ 
+ impl ContextGraph {
+@@ -159,7 +161,15 @@ impl ContextGraph {
+             }
+         }
+ 
+-        ContextGraph { nodes, root }
++        ContextGraph { nodes, root, strict: false }
++    }
++
++    /// A graph that lets through nothing but `seqs`, and the state each of them ends in.
++    pub(crate) fn only(seqs: &[Vec<u32>], vocab_size: usize) -> (Self, Vec<u16>) {
++        let mut g = Self::from_token_seqs(seqs, vocab_size, 0.0);
++        g.strict = true;
++        let ends = seqs.iter().map(|q| q.iter().fold(0u16, |n, &t| find_edge(&g.nodes[n as usize].edges, t).unwrap_or(0))).collect();
++        (g, ends)
+     }
+ 
+     /// Advance from `state` on emitted non-blank `token_id`, returning `(next_state, logp_delta)`.
+@@ -204,6 +214,9 @@ impl ContextGraph {
+     /// Score delta only (used in inner beam loop before creating a surviving hypothesis).
+     #[inline]
+     pub fn delta(&self, state: u16, token_id: u32) -> f32 {
++        if self.strict && self.nodes.get(state as usize).and_then(|n| find_edge(&n.edges, token_id)).is_none() {
++            return f32::NEG_INFINITY;
++        }
+         self.step(state, token_id).1
+     }
+ 
+@@ -313,6 +326,24 @@ impl<'a> BpeEncoder<'a> {
+     }
+ }
+ 
++/// A phrase in tokens as SentencePiece BPE cuts it, and so as the model learned to write it: the pair of neighbours
++/// that makes the earliest piece (ids go by the order of the merges) is joined first.
++pub(crate) fn encode(pieces: &[String], allowed_ids: &[u32], text: &str) -> Option<Vec<u32>> {
++    let mut out = Vec::new();
++    for w in text.split_whitespace() {
++        let mut parts: Vec<String> = core::iter::once('▁').chain(w.chars()).map(String::from).collect();
++        let id = |p: &str| allowed_ids.iter().copied().filter(|&i| pieces.get(i as usize).is_some_and(|q| q == p)).max(); // the language's own piece, not the shared one
++        while let Some((_, k)) = (1..parts.len()).filter_map(|k| Some((id(&[parts[k - 1].as_str(), parts[k].as_str()].concat())?, k))).min() {
++            let right = parts.remove(k);
++            parts[k - 1].push_str(&right);
++        }
++        for p in &parts {
++            out.push(id(p)?);
++        }
++    }
++    Some(out)
++}
++
+ /// Extract the top rare / OOV words and title bigrams from prioritized raw text sources using the model's BPE vocab.
+ ///
+ /// Drops common words that encode to a single BPE token (meaning the model already knows them well),
+diff --git a/src/ffi.rs b/src/ffi.rs
+index 4d4f8cc..e6b4fe3 100644
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -143,7 +143,8 @@ fn words(ws: &[Word], o: &mut String) {
+         push_fixed(o, w.start, 2);
+         o.push_str(",\"end\":");
+         push_fixed(o, w.end, 2);
+-        o.push_str(if w.join { ",\"join\":true}" } else { "}" });
++        o.push_str(if w.join { ",\"join\":true" } else { "" });
++        o.push_str(if w.unsure { ",\"unsure\":true}" } else { "}" });
+     }
+     o.push(']');
+ }
+@@ -609,7 +610,7 @@ mod tests {
+     #[test]
+     fn events_json_formats_floats_and_escapes() {
+         let ev = [
+-            Event::Commit(vec![Word { text: "hi\t\"\\\n".into(), start: 0.0, end: 1.236, join: true }]),
++            Event::Commit(vec![Word { text: "hi\t\"\\\n".into(), start: 0.0, end: 1.236, join: true, unsure: false }]),
+             Event::Eou { at: 12.344, p: 0.9876 },
+         ];
+         let got = events_json(&ev);
+diff --git a/src/file.rs b/src/file.rs
+index d761668..c29c100 100644
+--- a/src/file.rs
++++ b/src/file.rs
+@@ -209,7 +209,7 @@ impl<'m> Transcription<'m> {
+         if let Some(&(_, e)) = sp.last() {
+             self.last_end = e as f64;
+         }
+-        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
++        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join, unsure: w.unsure }).collect()
+     }
+ }
+ 
+@@ -260,6 +260,12 @@ impl Iterator for Transcription<'_> {
+ }
+ 
+ impl Transcription<'_> {
++    /// The tokens of an encoder output, with every time of day looked at twice.
++    fn search(&self, enc: &[f32], te: usize) -> Vec<Token> {
++        let tk = self.m.asr.search(enc, te, self.lang, self.beam, false, self.ctx_graph.as_ref());
++        crate::times::recheck(&self.m.asr, enc, te, self.lang, tk)
++    }
++
+     fn next_here(&mut self) -> Option<Vec<Word>> {
+         let n = self.total_frames();
+         let tail_pad = (SR / FR) as usize;
+@@ -331,12 +337,11 @@ impl Transcription<'_> {
+             let full = !end && b >= cap_end && (b < n || !self.audio_eof); // cut short: more speech may follow
+             let last = !end && self.audio_eof && b >= n; // the audio ends inside the sentence
+             let a = self.open0.saturating_sub(self.ctx).max(self.base_frame);
+-            let cg = self.ctx_graph.as_ref();
+             let (tk, map) = match pre {
+-                Some((map, (enc, te))) => (self.m.asr.search(&enc, te, self.lang, self.beam, false, cg), map),
++                Some((map, (enc, te))) => (self.search(&enc, te), map),
+                 None => {
+                     let (x, map) = compress(self.audio_slice(a, b), self.vf_slice(a, b), a as i64);
+-                    (self.m.asr.full(&x, self.lang, self.beam, false, cg), map)
++                    (self.m.asr.encode_audio(&x, self.lang).map_or(Vec::new(), |(enc, te)| self.search(&enc, te)), map)
+                 }
+             };
+             let tk: Vec<Token> = if map.is_empty() {
+diff --git a/src/lib.rs b/src/lib.rs
+index 1928d30..ace3071 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -59,6 +59,7 @@ mod par;
+ mod pool;
+ mod session;
+ mod text;
++mod times;
+ mod tinypar;
+ mod vad;
+ mod zapformer;
+@@ -119,6 +120,8 @@ pub struct Word {
+     pub start: f32,
+     pub end: f32,
+     pub join: bool,
++    /// A time of day that may have been heard wrong: worth asking the person.
++    pub unsure: bool,
+ }
+ 
+ /// What recognition reports, in order.
+diff --git a/src/model.rs b/src/model.rs
+index d9b2588..a7ee5ae 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1130,6 +1130,8 @@ pub struct Token {
+     pub id: u32,
+     pub frame: u32,
+     pub logp: f32,
++    /// Part of a time that a second look could not settle (see [`crate::times`]).
++    pub unsure: bool,
+ }
+ 
+ 
+@@ -2114,7 +2116,7 @@ impl Model {
+                     break;
+                 }
+                 let lse = crate::kernels::log_sum_exp(&logit, m);
+-                toks.push(Token { id, frame: frame0 + i as u32, logp: m - lse });
++                toks.push(Token { id, frame: frame0 + i as u32, logp: m - lse, unsure: false });
+                 self.advance(dec, id);
+             }
+         }
+@@ -2191,7 +2193,7 @@ impl Model {
+                     if let Some(cg) = ctx {
+                         hy.ctx = cg.step(hy.ctx, id).0;
+                     }
+-                    hy.toks.push(Token { id, frame: frame0 + i as u32, logp: lp });
++                    hy.toks.push(Token { id, frame: frame0 + i as u32, logp: lp, unsure: false });
+                     hy.pending = true;
+                 }
+                 if let Some(o) = next.iter_mut().find(|o| o.toks.len() == hy.toks.len() && o.toks.iter().zip(&hy.toks).all(|(a, b)| a.id == b.id)) {
+@@ -2217,7 +2219,8 @@ impl Model {
+         lang: usize,
+         beam: usize,
+         ctx: Option<&crate::context::ContextGraph>,
+-    ) -> Vec<Token> {
++        start: Vec<Hyp>,
++    ) -> Vec<Hyp> {
+         let ep = self.joiner.enc.apply(enc, t);
+         let mut ihc = IhCache::default();
+         let (out, ids) = &self.joiner.out[lang];
+@@ -2247,7 +2250,7 @@ impl Model {
+         let mut pend: Vec<u32> = Vec::with_capacity(beam);
+         let mut top: Vec<(f32, usize)> = Vec::with_capacity(beam + 1);
+         let mut cand: Vec<(f32, usize, usize)> = Vec::with_capacity(beam + 1);
+-        buckets[0] = self.start_beam(lang);
++        buckets[0] = start;
+         for i in 0..t {
+             let mut cur = core::mem::take(&mut buckets[i]);
+             for _round in 0..=TDT_MAX_SYM {
+@@ -2315,6 +2318,9 @@ impl Model {
+                         }
+                     }
+                     for &(score, k, d) in &cand {
++                        if score == f32::NEG_INFINITY {
++                            continue;
++                        }
+                         let id = ids[k];
+                         let mut nh = hy.clone();
+                         nh.logp = score;
+@@ -2322,7 +2328,7 @@ impl Model {
+                             if let Some(cg) = ctx {
+                                 nh.ctx = cg.step(nh.ctx, id).0;
+                             }
+-                            nh.toks.push(Token { id, frame: i as u32, logp: lt[k] });
++                            nh.toks.push(Token { id, frame: i as u32, logp: lt[k], unsure: false });
+                             nh.pending = true;
+                         }
+                         if d == 0 {
+@@ -2350,7 +2356,24 @@ impl Model {
+                 h.logp += cg.finalize(h.ctx);
+             }
+         }
+-        Model::best(&done)
++        done
++    }
++
++    /// How likely each of the token sequences `seqs` is as the text of the frames `from..to` of an encoder output, after
++    /// the tokens `before` (log-probability; -inf: it fell out of the beam). None for a model without durations.
++    #[allow(clippy::too_many_arguments)]
++    pub fn score(&self, enc: &[f32], te: usize, from: usize, to: usize, lang: usize, beam: usize, before: &[u32], seqs: &[Vec<u32>]) -> Option<Vec<f32>> {
++        let (graph, ends) = crate::context::ContextGraph::only(seqs, self.pieces.len());
++        let mut start = self.start_beam(lang);
++        before.iter().for_each(|&id| self.advance(&mut start[0].dec, id));
++        let width = enc.len() / te;
++        let done = self.beam_tdt(self.dur.as_ref()?, &enc[from * width..to * width], to - from, lang, beam, Some(&graph), start);
++        Some(ends.iter().map(|&e| done.iter().filter(|h| h.ctx == e).map(|h| h.logp).fold(f32::NEG_INFINITY, f32::max)).collect())
++    }
++
++    /// The tokens of a text in a language; None if it cannot be written with them.
++    pub fn encode_text(&self, lang: usize, text: &str) -> Option<Vec<u32>> {
++        crate::context::encode(&self.pieces, &self.joiner.out[lang].1, text)
+     }
+ 
+     fn start_beam(&self, lang: usize) -> Vec<Hyp> {
+@@ -2387,7 +2410,7 @@ impl Model {
+                 d = argmax(&dl, 0);
+                 let m = logit[best];
+                 let lse = crate::kernels::log_sum_exp(&logit, m);
+-                toks.push(Token { id, frame: frame0 + i as u32, logp: m - lse });
++                toks.push(Token { id, frame: frame0 + i as u32, logp: m - lse, unsure: false });
+                 self.advance(dec, id);
+                 dec.run = if d == 0 { dec.run + 1 } else { 0 };
+                 if dec.run >= TDT_MAX_SYM {
+@@ -2429,7 +2452,7 @@ impl Model {
+         let search = || {
+             if beam > 1 {
+                 if let Some(dur) = &self.dur {
+-                    return self.beam_tdt(dur, enc, te, lang, beam, ctx);
++                    return Model::best(&self.beam_tdt(dur, enc, te, lang, beam, ctx, self.start_beam(lang)));
+                 }
+                 let mut hyps = self.start_beam(lang);
+                 self.beam_rnnt(enc, te, lang, &mut hyps, 0, beam, ctx);
+diff --git a/src/session.rs b/src/session.rs
+index 21ba657..f17c9a1 100644
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -239,7 +239,7 @@ impl<'m> Session<'m> {
+         let mut ws: Vec<W> = ws.iter().zip(texts).map(|(w, text)| W { w: text, ..w.clone() }).collect();
+         ws = units(ws, self.m.asr.langs[self.lang].units);
+         let sp = spans(&ws, from, |f| usize::try_from(f - f0).ok().and_then(|i| self.vf.get(i).copied()));
+-        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
++        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join, unsure: w.unsure }).collect()
+     }
+ 
+     fn stream_words(&self) -> Vec<W> {
+@@ -333,7 +333,7 @@ impl<'m> Session<'m> {
+             w.text = close(&w.text, false, lang);
+         }
+         let mut key = String::new();
+-        for w in open.iter().chain([Word { text: "\0".into(), start: 0.0, end: 0.0, join: false }].iter()).chain(&tail) {
++        for w in open.iter().chain([Word { text: "\0".into(), start: 0.0, end: 0.0, join: false, unsure: false }].iter()).chain(&tail) {
+             key.push_str(&w.text);
+             key.push(' ');
+         }
+diff --git a/src/text.rs b/src/text.rs
+index 6359e55..97fa8eb 100644
+--- a/src/text.rs
++++ b/src/text.rs
+@@ -20,6 +20,8 @@ pub struct W {
+     pub lp: f32,
+     pub ts: Vec<(usize, f64)>,
+     pub join: bool,
++    /// A time that may have been heard wrong.
++    pub unsure: bool,
+ }
+ 
+ /// The model's end-of-utterance token (v5.6): not text.
+@@ -40,8 +42,9 @@ pub fn words(pieces: &[String], tk: &[Token], t0: f64) -> Vec<W> {
+                     last.tw = t;
+                 }
+                 last.lp = k.logp;
++                last.unsure |= k.unsure;
+             }
+-            _ => out.push(W { w: p.replace('▁', ""), t, te: t, tw: t, lp: k.logp, ts: alloc::vec![(0, t)], join: false }),
++            _ => out.push(W { w: p.replace('▁', ""), t, te: t, tw: t, lp: k.logp, ts: alloc::vec![(0, t)], join: false, unsure: k.unsure }),
+         }
+     }
+     out.retain(|w| !w.w.is_empty());
+@@ -124,7 +127,7 @@ fn khmer_units(ws: Vec<W>) -> Vec<W> {
+             let (b0, b1) = (ch[x].0, ch[y - 1].0);
+             let end = if y < ch.len() { ch[y].0 } else { w.w.len() };
+             let (t, te) = (time(b0), time(b1));
+-            out.push(W { w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join });
++            out.push(W { w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join, unsure: w.unsure });
+         }
+     }
+     out
+@@ -160,7 +163,7 @@ fn char_units(w: W, out: &mut Vec<W>) {
+         let (b0, b1) = (ch[x].0, ch[y - 1].0);
+         let end = if y < ch.len() { ch[y].0 } else { w.w.len() };
+         let (t, te) = (time(b0), time(b1));
+-        out.push(W { w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join });
++        out.push(W { w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join, unsure: w.unsure });
+     }
+ }
+ 
+diff --git a/src/times.rs b/src/times.rs
+new file mode 100644
+index 0000000..5dd005d
+--- /dev/null
++++ b/src/times.rs
+@@ -0,0 +1,207 @@
++//! Half and quarter hours. The model writes "half past six" as "6:30": the hour, heard last, has to be written first,
++//! and it often guesses it ("3:30"). In words the order is that of the sound, so every time with minutes is asked
++//! again: which of the phrases that can stand here fits the sound best?
++
++use alloc::format;
++use alloc::string::{String, ToString};
++use alloc::vec::Vec;
++
++use crate::model::{Model, Token};
++
++/// Beam of the second look. With 32 the right phrase sometimes fell out, and a wrong one was left without a rival.
++const BEAM: usize = 64;
++/// The best phrase must be this much likelier (log-probability) than the best one with another meaning.
++const SURE: f32 = 1.5;
++/// Words fit the sound worse than the digits the model likes to write: by up to 26 when they are the right ones, by 35
++/// and more when the right ones are not among the phrases or fell out of the beam.
++const LOST: f32 = -30.0;
++
++const UK_ACC: &str = "першу другу третю четверту п'яту шосту сьому восьму дев'яту десяту одинадцяту дванадцяту";
++const UK_NOM: &str = "перша друга третя четверта п'ята шоста сьома восьма дев'ята десята одинадцята дванадцята тринадцята чотирнадцята п'ятнадцята шістнадцята сімнадцята вісімнадцята дев'ятнадцята двадцята";
++const UK_LOC: &str = "першій другій третій четвертій п'ятій шостій сьомій восьмій дев'ятій десятій одинадцятій дванадцятій тринадцятій чотирнадцятій п'ятнадцятій шістнадцятій сімнадцятій вісімнадцятій дев'ятнадцятій двадцятій";
++const RU_GEN: &str = "первого второго третьего четвертого пятого шестого седьмого восьмого девятого десятого одиннадцатого двенадцатого";
++const RU: &str = "час два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать двадцать";
++const EN: &str = "one two three four five six seven eight nine ten eleven twelve";
++
++fn nth(list: &str, n: u32) -> Option<&str> {
++    list.split(' ').nth(n.checked_sub(1)? as usize)
++}
++
++/// Numbers under 60 in words.
++fn number(lang: &str, n: u32) -> String {
++    let (ones, tens) = match lang {
++        "uk" => ("одна дві три чотири п'ять шість сім вісім дев'ять десять одинадцять дванадцять тринадцять чотирнадцять п'ятнадцять шістнадцять сімнадцять вісімнадцять дев'ятнадцять", "двадцять тридцять сорок п'ятдесят"),
++        "ru" => ("одна две три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать", "двадцать тридцать сорок пятьдесят"),
++        _ => ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen", "twenty thirty forty fifty"),
++    };
++    if n < 20 {
++        return nth(ones, n).unwrap_or("").to_string();
++    }
++    let ten = nth(tens, n / 10 - 1).unwrap_or("");
++    nth(ones, n % 10).map_or(ten.to_string(), |o| format!("{ten} {o}"))
++}
++
++/// Every phrase that may have been said where `h:m` is written, with its time on a 12-hour clock.
++fn phrases(lang: &str, h: u32, m: u32) -> Vec<(String, (u32, u32))> {
++    let mut out = Vec::new();
++    for n in 1..=12 {
++        let before = (n + 10) % 12 + 1;
++        let mut add = |words: String, h: u32, m: u32| out.push((words, (h, m)));
++        match lang {
++            "uk" => {
++                let (acc, nom) = (nth(UK_ACC, n).unwrap(), nth(UK_NOM, n).unwrap());
++                add(format!("пів на {acc}"), before, 30);
++                add(format!("чверть на {acc}"), before, 15);
++                add(format!("за чверть {nom}"), before, 45);
++            }
++            "ru" => {
++                let gen_ = nth(RU_GEN, n).unwrap();
++                add(format!("половине {gen_}"), before, 30);
++                add(format!("половину {gen_}"), before, 30);
++                add(format!("пол{gen_}"), before, 30);
++                add(format!("четверть {gen_}"), before, 15);
++                add(format!("без четверти {}", nth(RU, n).unwrap()), before, 45);
++            }
++            _ => {
++                let w = nth(EN, n).unwrap();
++                add(format!("half past {w}"), n, 30);
++                add(format!("quarter past {w}"), n, 15);
++                add(format!("quarter to {w}"), before, 45);
++                add(format!("a quarter past {w}"), n, 15);
++                add(format!("a quarter to {w}"), before, 45);
++            }
++        }
++    }
++    // "Ten to eight", "десять хвилин на восьму"
++    for (n, x) in (1..=12).flat_map(|n| [5, 10, 15, 20].map(|x| (n, x))) {
++        let (before, w) = ((n + 10) % 12 + 1, number(lang, x));
++        match lang {
++            "uk" => {
++                out.push((format!("за {w} {}", nth(UK_NOM, n).unwrap()), (before, 60 - x)));
++                out.push((format!("{w} хвилин на {}", nth(UK_ACC, n).unwrap()), (before, x)));
++            }
++            "ru" => {
++                let few = nth("пяти десяти пятнадцати двадцати", x / 5).unwrap();
++                out.push((format!("без {few} {}", nth(RU, n).unwrap()), (before, 60 - x)));
++                out.push((format!("{w} минут {}", nth(RU_GEN, n).unwrap()), (before, x)));
++            }
++            _ => {
++                out.push((format!("{w} to {}", nth(EN, n).unwrap()), (before, 60 - x)));
++                out.push((format!("{w} past {}", nth(EN, n).unwrap()), (n, x)));
++            }
++        }
++    }
++    let minutes = match (lang, m) {
++        (_, 0) => String::new(),
++        ("uk", 1..=9) => format!(" нуль {}", number(lang, m)),
++        ("ru", 1..=9) => format!(" ноль {}", number(lang, m)),
++        (_, 1..=9) => format!(" oh {}", number(lang, m)),
++        _ => format!(" {}", number(lang, m)),
++    };
++    let lists: &[&str] = match lang { "uk" => &[UK_LOC, UK_NOM], "ru" => &[RU], _ => &[] };
++    for hour in (1..=12).chain((h > 12).then_some(h)) {
++        let time = ((hour + 11) % 12 + 1, m);
++        if lists.is_empty() {
++            out.push((format!("{}{minutes}", number(lang, hour)), time));
++        }
++        for list in lists {
++            let word = match hour.checked_sub(20) {
++                None | Some(0) => nth(list, hour).unwrap_or("").to_string(),
++                Some(one) => format!("{} {}", number(lang, 20), if lang == "ru" { nth("один два три", one) } else { nth(list, one) }.unwrap_or("")),
++            };
++            out.push((format!("{word}{minutes}"), time));
++        }
++    }
++    out
++}
++
++/// "6:30", "6:30," -> (6, 30)
++fn clock(word: &str) -> Option<(u32, u32)> {
++    let w = word.trim_matches(|c: char| !c.is_ascii_digit());
++    let (h, m) = w.split_once(':')?;
++    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
++    (h < 24 && m < 60).then_some((h, m))
++}
++
++/// Where the last word of `tk` starts, and the word.
++fn last_word<'a>(tk: &'a [Token], piece: &impl Fn(&'a Token) -> &'a str) -> Option<(usize, String)> {
++    let k = tk.iter().rposition(|t| piece(t).starts_with('▁'))?;
++    Some((k, tk[k..].iter().map(piece).collect::<String>().replace('▁', "").to_lowercase()))
++}
++
++/// Looks again at every time with minutes in `tk`: puts the right one, marks it when two are about as likely.
++pub fn recheck(model: &Model, enc: &[f32], te: usize, lang: usize, tk: Vec<Token>) -> Vec<Token> {
++    let code = model.langs[lang].code.as_str();
++    if !matches!(code, "en" | "ru" | "uk") {
++        return tk;
++    }
++    let piece = |t: &Token| model.pieces.get(t.id as usize).map_or("", |s| s.as_str());
++    let ids = |r: &[Token]| r.iter().map(|t| t.id).collect::<Vec<u32>>();
++    let mut out: Vec<Token> = Vec::with_capacity(tk.len());
++    let mut i = 0;
++    while i < tk.len() {
++        let mut j = i + 1;
++        while j < tk.len() && !piece(&tk[j]).starts_with('▁') && tk[j].id != crate::text::EOU_TOKEN {
++            j += 1;
++        }
++        let word: String = tk[i..j].iter().map(piece).collect::<String>().replace('▁', "");
++        let Some((h, m)) = clock(&word) else {
++            out.extend_from_slice(&tk[i..j]);
++            i = j;
++            continue;
++        };
++        // "за 5:55" was "за п'ять шоста": the small word belongs to the time
++        let a = last_word(&tk[..i], &piece).filter(|w| matches!(w.1.as_str(), "за" | "без")).map_or(i, |w| w.0);
++        // punctuation after the time stays
++        let end = (i..j).rev().find(|&k| piece(&tk[k]).chars().any(char::is_alphanumeric)).unwrap_or(i) + 1;
++        // only the sound around the time: two tokens before it and two after stay free to move
++        let first = a.saturating_sub(2);
++        let from = if first == 0 { 0 } else { tk[first].frame as usize };
++        let (tail, to) = match tk.get(end + 2) {
++            Some(next) if next.frame > tk[end].frame => (ids(&tk[end..end + 2]), next.frame as usize),
++            _ => (ids(&tk[end..]), te),
++        };
++        let head = ids(&tk[first..a]);
++        let (times, mut seqs): (Vec<(u32, u32)>, Vec<Vec<u32>>) = phrases(code, h, m).into_iter().filter_map(|(w, time)| {
++            let w = if a == 0 { crate::text::cap(&w) } else { w };
++            let said = model.encode_text(lang, &w)?;
++            Some((time, head.iter().chain(&said).chain(&tail).copied().collect()))
++        }).unzip();
++        seqs.push(head.into_iter().chain(ids(&tk[a..end])).chain(tail).collect()); // the last one: as written
++        let scores = model.score(enc, te, from, to, lang, BEAM, &ids(&tk[..first]), &seqs).unwrap_or_default();
++        let top = |not: Option<(u32, u32)>| (0..scores.len().min(times.len())).filter(|&k| Some(times[k]) != not).max_by(|&a, &b| scores[a].total_cmp(&scores[b]));
++        let best = top(None).filter(|&k| scores[k] - scores[times.len()] > LOST);
++        let unsure = !best.is_some_and(|k| top(Some(times[k])).is_none_or(|s| scores[k] - scores[s] >= SURE));
++        // the same time stays as it is written, "19:30" too
++        let new = best.map(|k| times[k]).filter(|&t| t != ((h + 11) % 12 + 1, m)).and_then(|(h, m)| model.encode_text(lang, &format!("{h}:{m:02}")));
++        match new {
++            Some(new) => {
++                out.truncate(out.len() - (i - a));
++                out.extend(new.into_iter().map(|id| Token { id, unsure, ..tk[i] }));
++            }
++            None => out.extend(tk[i..end].iter().map(|t| Token { unsure, ..*t })),
++        }
++        out.extend_from_slice(&tk[end..j]);
++        i = j;
++    }
++    out
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn phrases_mean_their_time() {
++        let has = |lang: &str, words: &str, time| phrases(lang, 7, 30).iter().any(|p| p.0 == words && p.1 == time);
++        assert!(has("uk", "пів на сьому", (6, 30)));
++        assert!(has("uk", "за чверть перша", (12, 45)));
++        assert!(has("uk", "сьомій тридцять", (7, 30)));
++        assert!(has("ru", "половине первого", (12, 30)));
++        assert!(has("ru", "без двадцати семь", (6, 40)));
++        assert!(has("en", "quarter to nine", (8, 45)));
++        assert!(has("en", "twenty past nine", (9, 20)));
++        assert_eq!(clock("19:30,"), Some((19, 30)));
++        assert_eq!(clock("2,5"), None);
++    }
++}
+diff --git a/src/tinypar.rs b/src/tinypar.rs
+index d4dd3a7..e2bfcec 100644
+--- a/src/tinypar.rs
++++ b/src/tinypar.rs
+@@ -842,6 +842,7 @@ impl ParaState {
+                     start,
+                     end: start,
+                     join: true,
++                    unsure: false,
+                 });
+                 for (wi, mut w) in sp.into_iter().enumerate() {
+                     if wi == 0 {
+@@ -982,6 +983,7 @@ impl TinyPar {
+                     start: st,
+                     end: st,
+                     join: true,
++                    unsure: false,
+                 });
+                 for (wi, mut w) in ws.into_iter().enumerate() {
+                     if wi == 0 {
+@@ -1059,7 +1061,7 @@ mod tests {
+         let m = TinyPar::from_bytes(&bytes).expect("load TPAR4");
+         let mk = |s: &str| -> Vec<Word> {
+             s.split_whitespace()
+-                .map(|w| Word { text: String::from(w), start: 0.0, end: 0.1, join: false })
++                .map(|w| Word { text: String::from(w), start: 0.0, end: 0.1, join: false, unsure: false })
+                 .collect()
+         };
+         // Simulate a long speech where piece 4 is cut mid-sentence after "вы" (no terminal punctuation)

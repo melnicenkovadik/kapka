@@ -1,0 +1,125 @@
+{
+  "id": "c",
+  "name": "Copybook",
+  "mood": "A squared school notebook: ballpoint ink, red margin, a yellow marker",
+  "font": {
+    "display": "Fira Sans Condensed",
+    "body": "Fira Sans",
+    "mono": "IBM Plex Mono"
+  },
+  "radius": {
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 28,
+    "pill": 999
+  },
+  "space": {
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "xxl": 32
+  },
+  "type": {
+    "display": {
+      "size": 34,
+      "weight": "800",
+      "lineHeight": 38
+    },
+    "title": {
+      "size": 28,
+      "weight": "700",
+      "lineHeight": 33
+    },
+    "heading": {
+      "size": 20,
+      "weight": "700",
+      "lineHeight": 25
+    },
+    "body": {
+      "size": 17,
+      "weight": "400",
+      "lineHeight": 24
+    },
+    "label": {
+      "size": 15,
+      "weight": "500",
+      "lineHeight": 20
+    },
+    "caption": {
+      "size": 13,
+      "weight": "400",
+      "lineHeight": 18
+    }
+  },
+  "light": {
+    "bg": "#F6F8FF",
+    "surface": "#FFFFFF",
+    "surfaceAlt": "#E8ECFA",
+    "elevated": "#FFFFFF",
+    "border": "#CBD4EE",
+    "text": "#171A4A",
+    "textMuted": "#414678",
+    "textFaint": "#565B88",
+    "accent": "#2F35B8",
+    "accentText": "#FFFFFF",
+    "accentSoft": "#E2E7FF",
+    "mark": "#FFE45C",
+    "markText": "#171A4A",
+    "accent2": "#C9302C",
+    "success": "#1B6E45",
+    "warning": "#855000",
+    "danger": "#B8231F",
+    "record": "#C9302C",
+    "tabBar": "#FFFFFF",
+    "tabActive": "#171A4A",
+    "tabInactive": "#414678",
+    "overlay": "rgba(23,26,74,0.46)",
+    "slimeBody": "#4C52DE",
+    "slimeBodyDeep": "#2A2FA3",
+    "slimeHighlight": "#C3CAFF",
+    "slimeFace": "#FFFFFF"
+  },
+  "dark": {
+    "bg": "#13152F",
+    "surface": "#1C1F43",
+    "surfaceAlt": "#272B58",
+    "elevated": "#2A2E5E",
+    "border": "#3D427A",
+    "text": "#F1F3FF",
+    "textMuted": "#BFC5F2",
+    "textFaint": "#A5ACE2",
+    "accent": "#B9C1FF",
+    "accentText": "#14163D",
+    "accentSoft": "#30357A",
+    "mark": "#FFE27A",
+    "markText": "#14163D",
+    "accent2": "#FF8C84",
+    "success": "#86DDAE",
+    "warning": "#FFD25E",
+    "danger": "#FF9C94",
+    "record": "#FF7168",
+    "tabBar": "#2A2E5E",
+    "tabActive": "#F1F3FF",
+    "tabInactive": "#BFC5F2",
+    "overlay": "rgba(8,9,32,0.64)",
+    "slimeBody": "#8C94FF",
+    "slimeBodyDeep": "#6A72EC",
+    "slimeHighlight": "#E3E7FF",
+    "slimeFace": "#14163D"
+  },
+  "shadow": {
+    "card": {
+      "y": 8,
+      "blur": 28,
+      "opacity": 0.14
+    }
+  },
+  "motion": {
+    "fast": 110,
+    "base": 200,
+    "slow": 360
+  }
+}

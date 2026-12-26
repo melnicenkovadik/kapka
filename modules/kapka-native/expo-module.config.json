@@ -1,0 +1,1 @@
+{ "platforms": ["apple"], "apple": { "modules": ["KapkaNativeModule"], "appDelegateSubscribers": ["QuickActionKeeper", "ModelFetcherWaker"] } }
