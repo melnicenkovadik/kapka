@@ -6,12 +6,20 @@ vi.mock("@modules/kapka-native", () => ({ kapkaNative: { hearsOnDevice: () => wo
 vi.mock("expo-audio", () => ({ AudioModule: {}, AudioQuality: {}, IOSOutputFormat: {}, requestRecordingPermissionsAsync: vi.fn(), setAudioModeAsync: vi.fn() }));
 vi.mock("expo-application", () => ({ ApplicationReleaseType: { SIMULATOR: 1, APP_STORE: 5 }, getIosApplicationReleaseTypeAsync: async () => world.release }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
-vi.mock("expo-speech-recognition", () => ({ ExpoSpeechRecognitionModule: { isRecognitionAvailable: () => true, requestPermissionsAsync: vi.fn(async () => ({ granted: true })), getPermissionsAsync: vi.fn(async () => ({ granted: true })), getStateAsync: vi.fn() } }));
+vi.mock("./live-speech", () => ({ showLiveText: () => ({ end: () => undefined }) }));
+const apple = vi.hoisted(() => {
+  const heard = new Map<string, Set<(event: unknown) => void>>();
+  const send = (name: string, event: unknown = {}) => [...(heard.get(name) ?? [])].forEach((listener) => listener(event));
+  const say = (transcript: string) => send("result", { isFinal: true, results: [{ transcript }] });
+  const addListener = (name: string, listener: (event: unknown) => void) => { heard.set(name, (heard.get(name) ?? new Set()).add(listener)); return { remove: () => heard.get(name)?.delete(listener) }; };
+  return { send, say, addListener, start: vi.fn(), stop: vi.fn(() => send("end")), abort: vi.fn(() => { send("error", { error: "aborted", message: "Speech recognition aborted." }); send("end"); }) };
+});
+vi.mock("expo-speech-recognition", () => ({ ExpoSpeechRecognitionModule: { ...apple, requestSpeechRecognizerPermissionsAsync: async () => ({ granted: true }), isRecognitionAvailable: () => true, requestPermissionsAsync: vi.fn(async () => ({ granted: true })), getPermissionsAsync: vi.fn(async () => ({ granted: true })), getStateAsync: vi.fn() } }));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 vi.mock("@/db/settings", () => ({ getSettings: () => world.settings, appleMayHear: () => world.mayAsk }));
 vi.mock("./phone-speech", () => ({ canPhoneHear: () => world.hasPack, speechModelUri: () => "" }));
 vi.stubGlobal("__DEV__", false);
-const { isQa, isScripted, pickSpeech, speechOrder } = await import("./speech");
+const { isQa, isScripted, pickSpeech, speechOrder, systemSpeech } = await import("./speech");
 
 it("a build for people has no made-up speech even in the simulator", async () => {
   expect([await isQa(), await isScripted()]).toEqual([false, false]);
@@ -39,4 +47,27 @@ it.each<[string, { isInside: boolean; hasPack: boolean; mayAsk?: boolean; chosen
   world.settings.speechEngine = chosen;
   expect(speechOrder("uk-UA").map(({ id }) => id)).toEqual(order);
   expect((await pickSpeech("uk-UA")).engine.id).toBe(now);
+});
+
+it("a file that is still being read never takes the words of the next recording, and a half of it is not its text", async () => {
+  const options = { locale: "uk-UA", directory: "", onTake: vi.fn(), onText: vi.fn(), onLevel: vi.fn(), onProblem: vi.fn(), onEnd: vi.fn() };
+  const first = systemSpeech.transcribeFile("a.wav", "uk-UA");
+  const lost = expect(first).rejects.toThrow("needed");
+  await vi.waitFor(() => expect(apple.start).toHaveBeenCalledTimes(1));
+  apple.say("Купити");
+  const session = await systemSpeech.start(options);
+  await lost;
+  expect([options.onEnd.mock.calls.length, options.onProblem.mock.calls.length]).toEqual([0, 0]);
+  apple.say("Подзвонити мамі");
+  expect((await session.stop()).text).toBe("Подзвонити мамі");
+  const second = systemSpeech.transcribeFile("b.wav", "uk-UA");
+  const cut = expect(second).rejects.toThrow("needed");
+  await vi.waitFor(() => expect(apple.start).toHaveBeenCalledTimes(3));
+  const third = systemSpeech.transcribeFile("c.wav", "uk-UA");
+  await cut;
+  await vi.waitFor(() => expect(apple.start).toHaveBeenCalledTimes(4));
+  apple.say("Полити квіти");
+  apple.send("end");
+  expect(await third).toBe("Полити квіти");
+  expect(apple.abort).toHaveBeenCalledTimes(2);
 });

@@ -7,7 +7,7 @@ import { DAY } from "@/lib/dates";
 import { bridgeHeaders } from "./api";
 
 /**
- * SPEC 24.15: while the model is on its way to the phone, notes go through the Kapka server to OpenAI, if the person has agreed.
+ * SPEC 25.32: in the first seven days of Kapka Pro notes go through the Kapka server to OpenAI, if the person has agreed.
  * Only the address turns it on: a build without it never mentions the internet.
  */
 const URL = (process.env.EXPO_PUBLIC_BRIDGE_URL ?? "").replace(/\/$/, "");
@@ -19,7 +19,8 @@ const HOUR_SEC = 3600;
 
 /** `agreedAt`: the first yes, the days count from it. `isOff`: taken back in Settings. `isOver`: the server will not work for this person any more. */
 type Bridge = { agreedAt: number | null; isOff?: boolean; isOver?: boolean; quietUntil?: number };
-const KEY = "bridge";
+// WHY a new name: the yes of 1.1.1 (11) was only for the time while the model downloads.
+const KEY = "bridgeWeek";
 const read = (): Bridge => JSON.parse(kvGet(KEY) ?? '{"agreedAt":null}') as Bridge;
 const patch = (change: Partial<Bridge>): void => write(() => kvSet(KEY, JSON.stringify({ ...read(), ...change })));
 
@@ -27,6 +28,8 @@ export const agreeToBridge = (): void => patch({ agreedAt: read().agreedAt ?? Da
 export const leaveBridge = (): void => patch({ isOff: true });
 export const hasAgreed = (): boolean => { const { agreedAt, isOff } = read(); return HAS_BRIDGE && agreedAt !== null && isOff !== true; };
 export const useAgreed = (): boolean => useLive(hasAgreed);
+/** Said yes once, even if taken back since: until the days are over the switch stays where it was. */
+export const useSaidYes = (): boolean => useLive(() => read().agreedAt !== null);
 /** There is something to agree to: false without an address, and when the days or the server's patience are over. */
 export const mayAgree = (now: number = Date.now()): boolean => {
   const { agreedAt, isOver } = read();

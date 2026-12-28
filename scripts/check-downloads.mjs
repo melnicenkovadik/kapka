@@ -19,15 +19,19 @@ const packs = [...speech.matchAll(/hosted\("([^"]+)"\)[^}]*?bytes: ([\d_]+), raw
   .map(([, name, bytes, sha256, repacked]) => ({ name, repacked: Number(repacked?.replaceAll("_", "")) || null, bytes: Number(bytes.replaceAll("_", "")), sha256, urls: templates.map((url) => url.replace("${REVISION}", revision).replace("${fileName}", name)) }));
 if (PHONE_MODELS.length === 0 || packs.length !== 3 || templates.length < 2) throw new Error("The lists of files were not read");
 
+// WHY: a connection that never opened says nothing about the file, and some networks lose one new connection in five (28 Dec 2026). Only that is asked again; an answer of the server, good or bad, counts at once.
+const ask = async (url, options, tries = 4) => {
+  try { return await fetch(url, { ...options, signal: AbortSignal.timeout(30_000) }); }
+  catch (error) { if (error.cause?.code !== "UND_ERR_CONNECT_TIMEOUT" || tries === 1) throw error; return ask(url, options, tries - 1); }
+};
 const look = async ({ bytes, sha256 }, url) => {
-  const signal = AbortSignal.timeout(30_000);
-  const head = await fetch(url, { method: "HEAD", redirect: "manual", signal });
+  const head = await ask(url, { method: "HEAD", redirect: "manual" });
   const sum = head.headers.get("x-linked-etag")?.replaceAll('"', "") ?? null;
-  const whole = await fetch(url, { method: "HEAD", signal });
+  const whole = await ask(url, { method: "HEAD" });
   if (whole.status !== 200) return `HEAD ${whole.status}`;
   if (sum !== null && sum !== sha256) return `another file: ${sum}`;
   const from = Math.floor(bytes / 2);
-  const piece = await fetch(url, { headers: { range: `bytes=${from}-${from + 31}` }, signal });
+  const piece = await ask(url, { headers: { range: `bytes=${from}-${from + 31}` } });
   const range = piece.headers.get("content-range");
   await piece.body?.cancel();
   return piece.status === 206 && range === `bytes ${from}-${from + 31}/${bytes}` ? null : `piece ${piece.status}, ${range}`;

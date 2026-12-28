@@ -3,16 +3,17 @@ import * as Clipboard from "expo-clipboard";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, Share, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, ScrollView, Share, StyleSheet, View } from "react-native";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import { useLive, write } from "@/db/client";
 import { kvGet, kvSet } from "@/db/kv";
 import { getFolder } from "@/db/folders";
-import { addImage, getNote, listImages, setTags, updateNote, type Note } from "@/db/notes";
+import { addImage, getNote, listImages, replacedBody, setTags, updateNote, type Note } from "@/db/notes";
 import { listForNote } from "@/db/reminders";
-import { Glass, RoundButton, useBarOffset, useCapsule } from "@/features/bars";
+import { HideKeyboard, useBarOffset } from "@/features/bars";
 import { BodyEditor, type BodyEditorRef } from "@/features/body-editor";
 import { ChooseFolder, ChooseTags, Panel } from "@/features/choose-folder";
+import { OfferRows } from "@/features/offer-rows";
 import { moveToTrash, noteTitle, togglePin } from "@/features/note-row";
 import { replaceText } from "@/features/replace-text";
 import { choosePictures } from "@/features/pictures";
@@ -28,7 +29,7 @@ import { OrderStrip } from "@/features/order-strip";
 import { SortedBy } from "@/features/sorted-by";
 import { SilentRecording, transcribeNote } from "@/services/capture";
 import { importMedia, mediaUri } from "@/services/files";
-import { bringNoteBack, processNote } from "@/services/pipeline";
+import { bringNoteBack, closeOffers, processAdded, processNote } from "@/services/pipeline";
 import { labelColor, useTheme } from "@/theme/theme";
 import { Badge, Banner, Chip, Chips, Empty, IconButton, List, Row, Screen, TopBar, Tool } from "@/ui/kit";
 import { LinesInput } from "@/ui/lines-input";
@@ -50,7 +51,6 @@ export default function NoteScreen() {
   const theme = useTheme();
   const { c, r } = theme;
   const bottom = useBarOffset();
-  const capsule = useCapsule();
   const now = useNow();
   const hasKeyboard = useKeyboardState((keyboard) => keyboard.isVisible);
   const note = useLive(useCallback(() => getNote(id), [id]));
@@ -66,8 +66,17 @@ export default function NoteScreen() {
   const dictation = useDictation(setSaid, (text) => {
     const body = getNote(id)?.body;
     setSaid("");
-    if (body !== undefined) updateNote(id, { body: appendSpeech(body, text) });
+    if (body === undefined) return;
+    updateNote(id, { body: appendSpeech(body, text) });
+    // The same words said into a new note become plans, so they do here too.
+    const known = new Set(listForNote(id).map((plan) => plan.id));
+    void processAdded(id).then(() => {
+      const added = listForNote(id).filter((plan) => !known.has(plan.id)).length;
+      if (added > 0) toast(t("tasksAdded", { n: added }));
+    });
   });
+  // Seen here, so Home does not ask.
+  useEffect(() => () => closeOffers(id), [id]);
   // Once, in the first long note: what Kapka can do with it.
   const [isHinted, setHinted] = useState(() => kvGet(HINTED) === null && note !== null && !note.isExample && note.body.length >= LONG);
   useEffect(() => { if (isHinted) write(() => kvSet(HINTED, "1")); }, [isHinted]);
@@ -86,13 +95,14 @@ export default function NoteScreen() {
   }, [id, t]);
   if (note === null) return <Screen><TopBar back /><Empty title={t("noteGone")} text={t("noteGoneText")} action={t("goHome")} onAction={() => router.replace("/")} /></Screen>;
 
+  const previous = replacedBody(id);
   const isSorting = note.sortState === "sorting";
   const run = (action: () => void) => () => { setPanel(null); action(); };
   const share = () => { Share.share({ message: noteText(note), title: noteTitle(note, lang) }).catch(showProblem); };
   const remind = () => router.push({ pathname: "/reminder/[id]", params: { id: "new", noteId: id } });
   const addPhotos = () => void choosePictures("library").then((pictures) => {
     pictures.forEach(({ uri, width, height }) => addImage({ noteId: id, file: importMedia(uri, "jpg"), width, height }));
-    if (pictures.length > 0) void processNote(id);
+    if (pictures.length > 0) void processAdded(id);
   });
   const listen = () => {
     setReading(true);
@@ -129,7 +139,7 @@ export default function NoteScreen() {
       )} />
       {note.deletedAt === null ? null : <Banner icon="trash" title={t("inTrash")} action={t("restore")} onAction={() => bringNoteBack(id)} />}
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 32, gap: 14 }}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: hasKeyboard ? 64 : 32, gap: 14 }}>
           <Chips wrap inset={0}>
             <Chip icon={(folder?.icon as IconName | undefined) ?? "inbox"} tail="down" title={folder?.name ?? t("noFolder")} isOn={folder !== null} onPress={() => setPanel("folder")} />
             {note.tags.map((tag) => <Chip key={tag} title={`#${tag}`} onPress={() => setPanel("tags")} />)}
@@ -158,6 +168,7 @@ export default function NoteScreen() {
             </View>
           )}
           {items.length === 0 ? null : <View style={{ marginHorizontal: -20 }}><List>{items.map((item) => <PlanRow key={item.id} item={item} now={now} showDate />)}</List></View>}
+          {isSorting || note.deletedAt !== null ? null : <View style={{ marginHorizontal: -20 }}><OfferRows noteId={id} now={now} /></View>}
           {note.updatedAt - note.createdAt > 60_000 ? <Txt v="caption" color="textFaint">{t("editedAt", { time: dayTime(note.updatedAt, false) })}</Txt> : null}
         </ScrollView>
         {dictation.state === "off" ? null : (
@@ -166,13 +177,14 @@ export default function NoteScreen() {
           </View>
         )}
         {part === null ? null : <TranslateCard key={`${part.from}-${part.to}`} text={toEditor(part.body.slice(part.from, part.to))} onReplace={replacePart} onClose={() => setPart(null)} />}
-        <View style={{ flexDirection: "row", gap: 8, paddingHorizontal: 16, paddingTop: 8, paddingBottom: hasKeyboard ? 8 : bottom }}>
-          <View style={[capsule, { flex: 1, flexDirection: "row", paddingHorizontal: 8 }]}>
-            <Glass />
-            <Tool icon="list" label={t("checklist")} onPress={() => editor.current?.addCheck()} />
-            {tools.map(({ icon, label, run: act }) => <Tool key={label} icon={icon} label={t(label)} onPress={act} />)}
-          </View>
-          <RoundButton icon="comb" label={t("ask")} onPress={ask} />
+        {/* WHY not the floating capsule of the tabs: it looked like the same bar with other words in it. This one belongs to the page. */}
+        <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 8, paddingRight: 16, paddingTop: 8, paddingBottom: hasKeyboard ? 8 : bottom, backgroundColor: c.bg, borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border }}>
+          <HideKeyboard style={{ position: "absolute", right: 16, top: -54 }} />
+          <Tool icon="list" label={t("checklist")} onPress={() => editor.current?.addCheck()} />
+          {tools.map(({ icon, label, run: act }) => <Tool key={label} icon={icon} label={t(label)} onPress={act} />)}
+          <Pressable onPress={ask} accessibilityRole="button" accessibilityLabel={t("ask")} style={(state) => ({ flexDirection: "row", alignItems: "center", gap: 6, height: 46, marginLeft: 8, paddingHorizontal: 14, borderRadius: r.pill, backgroundColor: c.accent, opacity: state.pressed ? 0.8 : 1 })}>
+            <Icon name="comb" size={20} color="accentText" /><Txt weight="600" color="accentText" maxFontSizeMultiplier={1.2} style={{ fontSize: 15 }}>{t("change")}</Txt>
+          </Pressable>
         </View>
       </KeyboardAvoidingView>
       <ChooseFolder isOpen={panel === "folder"} selected={note.folderId} onClose={() => setPanel(null)} onPick={(folderId) => updateNote(id, { folderId })} />
@@ -192,6 +204,7 @@ export default function NoteScreen() {
           <Row icon="text" title={t("copyText")} onPress={run(() => { void Clipboard.setStringAsync(noteText(note)).then(() => toast(t("copied"))); })} />
           {note.audioFile === null ? null : <Row icon="mic" title={t("transcribeAgain")} onPress={run(askListen)} />}
           {note.rawText !== "" && note.rawText !== note.body ? <Row icon="undo" title={t("originalText")} onPress={run(() => replaceText(id, note.body, note.rawText, t("originalRestored")))} /> : null}
+          {previous !== null && previous !== note.body && previous !== note.rawText ? <Row icon="undo" title={t("previousText")} onPress={run(() => replaceText(id, note.body, previous, t("noteChanged")))} /> : null}
           {note.deletedAt === null ? <Row icon="trash" danger title={t("deleteNote")} onPress={run(() => { moveToTrash(note); if (router.canGoBack()) router.back(); else router.replace("/"); })} /> : <Row icon="undo" title={t("restore")} onPress={run(() => bringNoteBack(id))} />}
         </List>
       </Panel>

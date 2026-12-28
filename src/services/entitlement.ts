@@ -1,6 +1,6 @@
 import { useLive, write } from "@/db/client";
 import { kvGet, kvSet } from "@/db/kv";
-import { hasPro, isTrialOver, NO_PLANS, type Plans } from "@/lib/plans";
+import { hasPro, isTrialOver, NO_PLANS, proTrialEnd, type Plans } from "@/lib/plans";
 
 const KEY = "plans";
 export const getPlans = (): Plans => {
@@ -12,6 +12,7 @@ export const setPlans = (plans: Plans): void => write(() => kvSet(KEY, JSON.stri
 /** Everything a downloaded model does. The rest of the app is free. */
 export const isPro = (): boolean => hasPro(getPlans(), Date.now());
 export const usePro = (): boolean => useLive(isPro);
+export const useTrial = (): boolean => useLive(() => proTrialEnd(getPlans(), Date.now()) !== null);
 
 const TOLD = "trialOverTold";
 export const closeTrialOver = (): void => write(() => kvSet(TOLD, "1"));

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StructureResponse, TextModel } from "@/kapka-ai";
 import { toOffsetIso } from "@/lib/dates";
-import { MIGRATIONS, answer, closeOffers, createFolder, createNote, createReminder, deleteReminder, findPlans, getNote, getReminder, kvGet, kvSet, leaveOrder, listFolders, listForNote, makeMissing, markDone, model, moveToTomorrow, offersOf, openOffers, orderOf, planAction, processNote, redoOrders, rollEvents, runActions, setTags, sortWaiting, trashNote, undoBatch, undoOrders, undoSorting, updateNote, updateReminder, work, world } from "./pipeline-testbed";
+import { MIGRATIONS, answer, bringOfferBack, closeOffers, createFolder, createNote, createReminder, deleteReminder, dropOffer, findPlans, freshOffers, getNote, getReminder, kvGet, kvSet, leaveOrder, listFolders, listForNote, makeMissing, markDone, model, moveToTomorrow, offersOf, openOffers, orderOf, planAction, processAdded, processNote, redoOrders, rollEvents, runActions, setTags, sortWaiting, trashNote, undoBatch, undoOrders, undoSorting, updateNote, updateReminder, work, world } from "./pipeline-testbed";
 
 describe("repeating plans", () => {
   const at = (month: number, day: number, hour = 9, year = 2027) => new Date(year, month, day, hour).getTime();
@@ -78,6 +78,12 @@ describe("one place in the text that names an hour makes one plan", () => {
     ["the morning, a title of its own", dinner("Побачення", on(26, 7))], ["another day", dinner("Вечеря в суботу з Олею", on(25, 7))], ["only the day", dinner("Суботня вечеря з Олею", on(26, 0), { allDay: true })],
   ])("%s: sorting, sorting again and Find tasks", async (_, item) => {
     world.model = model(async () => answer({ items: [item] }));
+    // A model on a server gives the name, and the hour is the one that was said all the same.
+    const led = createNote({ body: TEXT, source: "text" });
+    await processNote(led);
+    // A day that nobody has said is a question.
+    expect([...planned(led).map(([, due]) => due), ...offersOf(led).map(({ dueAt }) => (dueAt === new Date(2026, 11, 25, 7).getTime() ? "12-26T19:00" : ""))]).toEqual(RIGHT.map(([, due]) => due));
+    world.model = { ...world.model, engine: "local/test" };
     const id = createNote({ body: TEXT, source: "text" });
     await processNote(id);
     expect(planned(id)).toEqual(RIGHT);
@@ -100,10 +106,11 @@ describe("one place in the text is one plan, also after the note was changed", (
   const plans = (id: string) => listForNote(id).map(({ title, dueAt, repeat }) => [title, dueAt, repeat]);
 
   it("12: a neighbour gives neither its hour nor its day", async () => {
+    const phone = (structure: Parameters<typeof model>[0]) => ({ ...model(structure), engine: "local/test" });
     const wrong = { title: "Call Alice", dueAt: at(26, 11) };
-    world.model = model(async () => answer({ items: [{ ...wrong, dueAt: toOffsetIso(wrong.dueAt), kind: "reminder", allDay: false, repeat: null }] }));
+    world.model = phone(async () => answer({ items: [{ ...wrong, dueAt: toOffsetIso(wrong.dueAt), kind: "reminder", allDay: false, repeat: null }] }));
     expect(plans(await say("Call Alice on Saturday. Meeting on Sunday at 11:00"))).toEqual([["Call Alice", at(26), null], ["Meeting", at(27, 11), null]]);
-    world.model = model(async () => answer({ items: [{ title: "Buy a gift", dueAt: toOffsetIso(at(26)), kind: "task", allDay: true, repeat: null }] }));
+    world.model = phone(async () => answer({ items: [{ title: "Buy a gift", dueAt: toOffsetIso(at(26)), kind: "task", allDay: true, repeat: null }] }));
     expect(plans(await say("Buy a gift. Meeting on Saturday at 11:00"))).toEqual([["Meeting", at(26, 11), null], ["Buy a gift", null, null]]);
   });
   it("18: today's plan and the daily one do not hide each other", async () => {
@@ -173,6 +180,53 @@ describe("a doubtful plan is offered", () => {
     const [plan] = listForNote(id);
     updateReminder(plan!.id, { ...plan!, dueAt: at(25, 20) });
     expect(offersOf(id)).toEqual([]);
+  });
+  it("left without a tick it stays in the note until its day is over, and Home is silent", async () => {
+    const id = createNote({ body: TEXT, source: "voice" });
+    await processNote(id);
+    closeOffers(id);
+    closeOffers(id);
+    expect(openOffers(Date.now())).toEqual([]);
+    expect(freshOffers(id, Date.now())).toMatchObject([{ title: "Повечеряти з мамою" }]);
+    expect(freshOffers(id, at(27))).toEqual([]);
+    runActions([planAction(id, freshOffers(id, Date.now())[0]!)]);
+    closeOffers(id);
+    expect(freshOffers(id, Date.now())).toEqual([]);
+    expect(kvGet("offers") ?? "").not.toContain(id);
+  });
+  it("a swiped offer does not come back with words that are added later, and one that was seen is not asked on Home again", async () => {
+    const id = createNote({ body: TEXT, source: "voice" });
+    await processNote(id);
+    const add = async (words: string) => { updateNote(id, { body: `${getNote(id)!.body}. ${words}` }); await processAdded(id); };
+    closeOffers(id);
+    await add("Купити корм післязавтра");
+    expect([offersOf(id).length, openOffers(Date.now())]).toEqual([1, []]);
+    const [offer] = offersOf(id);
+    dropOffer(id, offer!);
+    closeOffers(id);
+    await add("Помити вікна в суботу");
+    expect(offersOf(id)).toEqual([]);
+    expect(listForNote(id).map(({ title }) => title)).toEqual(["Купити корм", "Помити вікна"]);
+    bringOfferBack(id, offer!);
+    await add("Полити квіти в неділю");
+    expect(offersOf(id)).toHaveLength(1);
+    dropOffer(id, offersOf(id)[0]!);
+    await processNote(id);
+    expect(offersOf(id)).toHaveLength(1);
+  });
+  it("words said into a note that is there become plans, also while it is being sorted", async () => {
+    const id = createNote({ body: "Подзвонити мамі завтра о 10", source: "voice" });
+    await processNote(id);
+    updateNote(id, { body: "Подзвонити мамі завтра о 10. Купити корм післязавтра" });
+    await processAdded(id);
+    expect(listForNote(id).map(({ title }) => title)).toEqual(["Подзвонити мамі", "Купити корм"]);
+    let isAdded = false;
+    world.model = model(async () => {
+      if (!isAdded) { isAdded = true; updateNote(id, { body: `${getNote(id)!.body}. Помити вікна в суботу` }); await processAdded(id); }
+      return answer({ items: [] });
+    });
+    await processNote(id);
+    expect(listForNote(id).map(({ title }) => title)).toContain("Помити вікна");
   });
   it("what was seen and left is not asked again by a model that comes later, but by the person's own Sort again", async () => {
     world.isComing = true;

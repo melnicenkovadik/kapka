@@ -200,7 +200,9 @@ const rulesOf = (language: Foreign): Compiled => {
   compiled.set(language, ready);
   return ready;
 };
-export const withoutFiller = (text: string, language: Foreign): string => text.replace(rulesOf(language).filler, "");
+/** "Ah, and dinner at eight": a sigh at the head of a sentence, in any of the languages. */
+export const SIGH = /(^|[.!?]\s+)(?:ah|oh|ach\s+ja|ach|bon|allora|bueno|а|ой|ага)\s*,\s*/giu;
+export const withoutFiller = (text: string, language: Foreign): string => text.replace(SIGH, "$1").replace(rulesOf(language).filler, "");
 
 type Piece = { from: number; to: number; /** Where it stands in the gloss. */ at: number; end: number };
 export type Gloss = { source: string; text: string; pieces: Piece[]; language: Foreign; /** Places of the letters before the accents were joined with them. */ origin: number[] | null };

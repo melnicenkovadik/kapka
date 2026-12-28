@@ -2,8 +2,8 @@ import { isOnlyCorrection, isUnsettled, settle } from "./corrected";
 import { DAY, isSameDay, startOfDay, toOffsetIso } from "./dates";
 import { foreignOf, glossed, type Gloss, quoted, restored, withoutFiller, wordsOf, FOREIGN } from "./languages/gloss";
 import type { Foreign } from "./languages/words";
-import { hasDistance, readLead, readLength, spellRanges, UNSURE_RANGE } from "./length";
-import { ANY_WEEKDAY, spellHours, dateSpans, dateWords, isMaybe, isOnlyDate, ORDINAL, parseDate, type ParsedDate } from "./parse-date";
+import { hasDistance, readAhead, readLead, readLength, spellRanges, UNSURE_RANGE } from "./length";
+import { ANY_WEEKDAY, spellHours, dateSpans, dateWords, isMaybe, isOnlyDate, NEXT_WEEK, ORDINAL, parseDate, type ParsedDate } from "./parse-date";
 import { foldRepeats, unfold } from "./repeats";
 import { isCancelled, readOff, readStory, splitCancelled } from "./story";
 import type { ItemKind, NoteSource, Repeat } from "./types";
@@ -74,7 +74,7 @@ const TAG_TOPICS: TagTopic[] = [
   { en: "study", uk: "навчання", stems: ["learn", "course ", "courses ", "exam ", "exams ", "lesson", "homework", "book ", "books ", "вивч", "выуч", "курси ", "курсів ", "курс ", "екзамен", "экзамен", "іспит", "урок", "книг", "книж", "лекц"] },
   { en: "car", uk: "авто", stems: ["car ", "garage", "fuel ", "tire ", "tires ", "авто ", "автомоб", "машин", "бензин", "шини ", "гараж"] },
   { en: "home", uk: "дім", stems: ["clean ", "cleaning ", "repair", "laundry", "plumber", "furniture", "прибра", "прибир", "ремонт", "прання ", "сантехнік", "меблі ", "квартир"] },
-  { en: "meeting", uk: "зустріч", stems: ["meeting", "appointment", "interview", "зустріч", "встреч", "нарад", "совещан", "співбесід", "собеседован", "прийом "] },
+  { en: "meeting", uk: "зустріч", stems: ["meeting", "appointment", "interview", "интервью", "інтерв'ю", "зустріч", "встреч", "нарад", "совещан", "співбесід", "собеседован", "прийом "] },
 ];
 
 const W = "a-zа-яіїєґё0-9'";
@@ -88,7 +88,7 @@ const score = (text: string, stems: string[]): number => stems.filter((stem) => 
 const normalise = (text: string): string => text.toLowerCase().replace(/[’ʼ`]/g, "'");
 const capitalise = (text: string): string => (text === "" ? text : text.charAt(0).toUpperCase() + text.slice(1));
 /** "And an interview" is called "Interview" in a plan. The last "а" is Cyrillic. */
-export const planTitle = (text: string): string => capitalise(text.replace(/^(?:(?:and|і|й|та|и|а)\s+)?(?:(?:ще|еще|ещё)\s+(?!раз))?(?:(?:an?|the)\s+)?(?=\S)/i, ""));
+export const planTitle = (text: string): string => capitalise(text.replace(/^(?:(?:and|і|й|та|и|а)\s+)?(?:(?:then|after\s+that|потім|потом|після\s+цього|после\s+этого)[,\s]+)?(?:(?:ще|еще|ещё)[,\s]+(?!раз))?(?:(?:мне|мені|нам|me),\s*)?(?:(?:an?|the)\s+)?(?=\S)/i, "").replace(/(?<=\S)\s+(?:is|are)$/, ""));
 
 /** What the rules read: the text itself, or its gloss. */
 const inEnglish = (text: string, language: Foreign | null): string => (language === null ? text : glossed(text, language).text);
@@ -106,13 +106,15 @@ export const detectLanguage = (text: string, fallback: string): Language => {
   const latin = count(/[a-z]/gi);
   if (cyrillic === latin) return fallback.toLowerCase().startsWith("uk") ? "uk" : "en";
   if (latin > cyrillic) return "en";
-  return 2 * count(/[ыэъё]/gi) + count(RUSSIAN_WORDS) > 2 * count(/[іїєґ]/gi) + count(UKRAINIAN_WORDS) ? "ru" : "uk";
+  const more = 2 * count(/[ыэъё]/gi) + count(RUSSIAN_WORDS) - 2 * count(/[іїєґ]/gi) - count(UKRAINIAN_WORDS);
+  // Nothing in the words tells: "к стоматологу, болит зуб" is in the language it was spoken in.
+  return more > 0 || (more === 0 && fallback.toLowerCase().startsWith("ru")) ? "ru" : "uk";
 };
 
 const FILLER = new RegExp(`(?<![${W}])(?:um+|uh+|erm+|hmm+|you know|е-е+|ем+|ну от|коротше|короче|типу|так би мовити|значить|значит)(?![${W}]),?\\s*`, "gi");
 /** Said about the saying, not about the plan: "I repeat once more", "нагадую". "Повторюю дієслова" is something to do. */
 const AGAIN = "(?:i\\s+repeat|повтор(?:юю|яю)(?:\\s+(?:ще|еще|ещё)(?:\\s+раз)?|(?=\\s*[,:]))|(?:ще|еще|ещё)\\s+раз|нагадую|напоминаю)";
-const OPENERS = new RegExp(`^(?:(?:ok(?:ay)?|so|well|hey|hi|hello|please|привіт|привет|слухай|слушай|так|отже|ну|окей|будь ласка|пожалуйста|коротше|короче|значить|значит|${AGAIN})(?:[\\s,:.]+|$))+`, "i");
+const OPENERS = new RegExp(`^(?:(?:ok(?:ay)?|ah|oh|ach\\s+ja|ах\\s+да|ой|ага|(?:а|не)(?=,)|блин|смотри|so|well|hey|hi|hello|please|привіт|привет|слухай|слушай|так|отже|ну|окей|ок|будь ласка|пожалуйста|коротше|короче|значить|значит|${AGAIN})(?:[\\s,:.]+|$))+`, "i");
 /** "I have a birthday today": the plan is the birthday. */
 const MINE = /^(?:(?:and|і|й|та|а|и|ще|ещё|еще)\s+)*(?:(?:у|в)\s+(?:мене|меня|нас)|i\s+have|i've\s+got|we\s+have)\s+(?!to\s)(?:є\s+|есть\s+)?/i;
 /** For a model: from "Повторяю ще … Олену на роботу" it made "a repeated meeting with Olena". */
@@ -130,6 +132,8 @@ const ABOUT = `об?(?!\\s+(?:\\d{1,2}(?!\\s+\\S+[ая]х)|(?:${ORDINAL})ь?ій
 /** A direct order to remind: wherever it stands, a new plan begins. */
 const ORDER =
   "(?:please\\s+)?(?:remind\\s+me(?:\\s+(?:to|about|that))?|(?:create|add|set|make)\\s+(?:me\\s+)?(?:a\\s+|another\\s+|one\\s+more\\s+)?reminder(?:\\s+(?:to|about|that|for))?|don'?t\\s+forget(?:\\s+to)?)" +
+  // "Завтра мне напомни…", and "мне напомнит завести": what a recogniser makes of it. "Оля мне напомнит" is about Olya, so only a day may stand before it.
+  "|(?<=(?:^|[.,;!?]|завтра|сегодня|сьогодні|вранці|утром|ввечері|вечером)\\s*)(?:мені|мне)\\s+(?:нагадай(?:те)?|напомни(?:те)?|(?:напомнит|нагадає)(?=\\s+[а-яіїєґё'-]+(?:т[иь]|чь)(?:с[яь])?(?![а-яіїєґё'])))" +
   // "Сделай, чтобы…" before the order, and "наповни мені": "напомни мне" as a Ukrainian recogniser hears it.
   "|(?:будь\\s+ласка,?\\s+|пожалуйста,?\\s+)?(?:(?:зроби|сделай)(?:\\s+так)?,?\\s+(?:щоб[иы]?|чтобы?|шоб[иы]?)\\s+)?(?:наповни(?=\\s+мен[іи])|нагадай(?:те)?|нагадати|напомни(?:те)?|напомнить)(?:\\s+(?:мені|мне))?(?:\\s+(?:про|що|" + ABOUT + "|что))?" +
   `|(?:створи|додай|постав|зроби|запиши|создай|добавь|поставь|сделай|запиши)(?:\\s+(?:мені|мне))?(?:\\s+(?:ще|еще|ещё))?(?:\\s+(?:\\d|одне|одну|одно))?\\s+${PLAN_WORD}(?:\\s+(?:про|на|${ABOUT}))?` +
@@ -138,13 +142,13 @@ const TRIGGER = new RegExp(
   `^(?:(?:${JOINS})\\s+)*(?:${ORDER}` +
     "|(?:please\\s+)?(?:(?:i\\s+)?(?:need|have|want|must|should|gotta)(?:\\s+to)?|remember\\s+to|to-?do:?)" +
     "|(?:про\\s+|о\\s+)?(?:те|том),?\\s+(?:що|щоб|что|чтобы)" +
-    `|(?:мені\\s+|мне\\s+)?(?:${NEED}|варто)(?:\\s+бы?(?=\\s))?(?:\\s+(?:буде|будет))?|(?:я\\s+)?(?:маю|мушу|хочу|должен|должна)|не\\s+забу(?:ти|ть)|запиши(?:\\s+(?:мені|мне))?|додай|добавь)(?:[\\s,:]+|$)`,
+    `|(?:мені\\s+|мне\\s+)?(?:${NEED}|варто)(?:\\s+бы?(?=\\s))?(?:\\s+(?:буде|будет))?|(?:я\\s+)?(?:маю|мушу|хочу|должен|должна)|не\\s+заб(?:ути|уть|ыть)|запиши(?:\\s+(?:мені|мне))?|додай|добавь)(?:[\\s,:]+|$)`,
   "i",
 );
 const ORDER_ANYWHERE = new RegExp(`(?<![${W}])(?:${ORDER})(?![${W}])`, "gi");
 /** "Make me a note about…" is said to the app. It is a note, not a thing to do. */
 const NOTE_ORDER = /^(?:(?:please\s+)?(?:make|create|add|take|write)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?note|(?:будь ласка,?\s+)?(?:зроби|створи|додай|запиши|сделай|создай|добавь)(?:\s+(?:мені|мне))?(?:\s+(?:нову|новую))?\s+(?:нотатку|замітку|заметку|запис|запись))(?:\s+(?:about|that|to|про те,?\s+що|про|що|о том,?\s+что|о|что))?[\s,:]+/i;
-const EVENT = ["поминан", "поминк", "похорон", "річниц", "годовщин", "весілл", "свадьб", "wedding", "funeral", "anniversary", "meeting", "appointment", "interview", "flight", "birthday", "party", "concert", "dinner with", "lunch with", "зустріч", "нарад", "прийом", "співбесід", "рейс", "день народження", "день рождения", "встреч", "совещан", "собеседован", "вечірк", "концерт", "вечеря з", "обід з",
+const EVENT = ["поминан", "поминк", "похорон", "річниц", "годовщин", "весілл", "свадьб", "wedding", "funeral", "anniversary", "meeting", "appointment", "interview", "интервью", "інтерв'ю", "flight", "birthday", "party", "concert", "dinner with", "lunch with", "зустріч", "нарад", "прийом", "співбесід", "рейс", "день народження", "день рождения", "встреч", "совещан", "собеседован", "вечірк", "концерт", "вечеря з", "обід з",
   "тренуван", "трениров", "workout", "gym", "yoga", "стендап", "standup", "созвон", "мітинг", "митинг", "кол з", "call with", "дзвінок з", "звонок с", "поїзд", "поезд", "train to", "самолет", "літак", "батьківські збори", "собрание", "родительское собрание", "виступ", "выступлени", "лікар", "врач", "стоматолог", "dentist", "doctor", "стрижк", "haircut", "movie", "вистава", "спектакл", "обед с", "ужин с", "екзамен", "экзамен", "іспит", "exam"];
 /** "Today's workout was great" happened already. */
 const PAST = /(?<![а-яіїєґёa-z'])(?:був|була|було|були|был|была|было|были|was|were|had|went)(?![а-яіїєґёa-z'])/i;
@@ -155,7 +159,7 @@ const EN_VERBS = new Set(
 );
 // Infinitives (-ти, -тися) and a few polite imperatives people dictate. Russian infinitives only from a list:
 // their ending is also the Ukrainian "болить", "сидить", "десять".
-const RU_VERBS = "купить|позвонить|перезвонить|забрать|отправить|написать|оплатить|заплатить|сделать|проверить|записаться|встретить(?:ся)?|приготовить|помыть|убрать|отнести|отвезти|взять|выбросить|погулять|покормить|полить|постирать|заказать|вернуть|починить|подготовить(?:ся)?|сходить|съездить|поехать|лечь|выпить|принять|закрыть|открыть|поздравить|найти|прочитать|посмотреть|скачать|выучить|помочь|спросить|договориться|выпустить|протестировать|забронировать|поменять|обновить|посетить|сдать|закончить|собрать|отдать|позаниматься";
+const RU_VERBS = "разбуди(?:ть)?|розбуди(?:ти)?|набрать|купить|позвонить|перезвонить|забрать|отправить|написать|оплатить|заплатить|сделать|проверить|записаться|встретить(?:ся)?|приготовить|помыть|убрать|отнести|отвезти|взять|выбросить|погулять|покормить|полить|постирать|заказать|вернуть|починить|подготовить(?:ся)?|сходить|съездить|поехать|лечь|выпить|принять|закрыть|открыть|поздравить|найти|прочитать|посмотреть|скачать|выучить|помочь|спросить|договориться|выпустить|протестировать|забронировать|поменять|обновить|посетить|сдать|закончить|собрать|отдать|позаниматься";
 const UK_VERB = new RegExp(`^(?:не\\s+)?(?:[а-яіїєґ'-]+(?:ти|тися|тись)|${RU_VERBS}|купи|подзвони|позвони|надішли|запиши|оплати|забери|перевір|проверь|напиши|зроби|сделай|замов)(?![а-яіїєґ'])`, "i");
 const UK_NOT_VERBS = /^(?:діти|дети|пути|дві\s+третини|частоти|мати\s+(?:сказала|подзвонила)|гості|почти)(?![а-яіїєґ'])/i;
 /** With a date beside it any Russian infinitive is a plan. */
@@ -224,6 +228,9 @@ const SENTENCE = /(?<=[!?;])\s+|(?<=[^\d]\.)\s+|(?<=\d\.)\s+(?=[A-ZА-ЯІЇЄҐ
 const CONNECTOR = /,?\s+(?:and then|and also|after that|then|а також|а ще|і ще|та ще|а потім|і потім|потім|після цього|а также|а потом|и потом|потом|после этого)\s+/i;
 const JOINER = /,\s+(?:and\s+|і\s+|й\s+|та\s+|а\s+|и\s+)?|\s+(?:and|і|й|та|а(?!\s+не\s+(?!забу))|и)\s+/gi;
 
+const TO_ME = /^(?:мне|мені|нам|me|i)$/i;
+/** "On Wednesday before lunch pick up the parcel": what is done begins after these words. */
+const PART_FIRST = /^(?:до|к|before)\s+(?:обеда|обіду|вечера|вечора|lunch|noon|evening)\s+/i;
 /** "Buy milk tomorrow and call mom on friday" is two plans: split only where both sides stand alone. */
 const splitJoined = (segment: string, now: Date): string[] => {
   const stands = (part: string) => {
@@ -239,7 +246,8 @@ const splitJoined = (segment: string, now: Date): string[] => {
     const plan = parseDate(right, now);
     const first = parseDate(left, now);
     // "Maybe on Saturday, at five …": a day alone is no plan, the hour after the comma is its hour.
-    return first.dueAt !== null && first.rest !== "" && plan.dueAt !== null && plan.rest !== "";
+    // "Then in the evening, at seven, …" as well: "then" plans nothing.
+    return first.dueAt !== null && first.rest.replace(LEAD, "").replace(TO_ME, "") !== "" && plan.dueAt !== null && plan.rest !== "";
   });
   // WHY: in "buy milk and bread, and on friday call mom" both sides of the first "and" hold a date too,
   // so the joint where a new plan really begins must win over the first one.
@@ -247,6 +255,7 @@ const splitJoined = (segment: string, now: Date): string[] => {
   return best === undefined ? [segment] : [...splitJoined(best.left, now), ...splitJoined(best.right, now)];
 };
 
+const THEN_FIRST = /^(?:(?:and|ну|і|й|та|и|а)\s+)?(?:then|after\s+that|потім|потом|після\s+цього|после\s+этого)(?=[\s,])/i;
 const LEAD = new RegExp(`^(?:[\\s,]+|(?:${JOINS})(?=\\s|$))+`, "i");
 const JOINED = new RegExp(`(?:,|(?<![${W}])(?:${JOINS}))\\s*$`, "i");
 /** "Call Ann so that tomorrow…": the date belongs to what follows, the sentence is not over. */
@@ -300,11 +309,14 @@ const splitSpeech = (segment: string, now: Date): string[] => {
     const isOrdered = next?.isOrder === true && content(mark.to, next.from) === "";
     const after = content(mark.to, next === undefined || isOrdered ? segment.length : next.from);
     const fits = !(hasDay && mark.hasDay) && !(hasTime && mark.hasTime);
-    const isNew = isOrdered || startsWithVerb(after) || EVENT.some((stem) => normalise(after).startsWith(stem));
+    const isNew = isOrdered || startsWithVerb(after.replace(PART_FIRST, "")) || EVENT.some((stem) => normalise(after).startsWith(stem));
     if (isOpen || after === "") {
       hasDay ||= mark.hasDay;
       hasTime ||= mark.hasTime;
     } else if ((JOINED.test(segment.slice(start, mark.from)) && (hasDay || hasTime || startsWithVerb(said))) || (!fits && isNew)) {
+      begin(mark.from, mark.hasDay, mark.hasTime);
+    } else if (isNew && mark.hasDay && startsWithVerb(said) && content(start, marks.find(({ from }) => from >= start)?.from ?? start) === "") {
+      // "In the evening at seven call mom on Wednesday pick up the parcel": the first plan began with its date, so does the second.
       begin(mark.from, mark.hasDay, mark.hasTime);
     } else if (isAfter && mark.hasTime && !GOES_ON.test(after)) {
       begin(mark.to, false, false);
@@ -388,7 +400,7 @@ const toItem = (segment: string, now: Date): StructureItem | null => {
   const noted = segment.replace(OPENERS, "").trim();
   const isNote = NOTE_ORDER.test(noted);
   const { text, triggered } = stripTrigger(noted.replace(NOTE_ORDER, "").replace(MINE, ""));
-  const length = readLength(text);
+  const length = readLength(text.replace(WHICH_REPEATS, "$1"));
   const said = twoDays(length.rest, now) ?? parseDate(length.rest, now);
   // "Call Bob today at 7" said at ten: the morning is over, so it is the evening. A story ("today at 9 I met Oleh") stays a story.
   const later = said.dueAt === null && said.matched.length === 0 ? parseDate(`${length.rest} ввечері`, now) : said;
@@ -397,13 +409,15 @@ const toItem = (segment: string, now: Date): StructureItem | null => {
   // "Buy bread for 20 minutes" without a date is not a length of anything.
   const minutes = dated.explicitTime ? length.minutes : null;
   const date = minutes === null && length.minutes !== null ? parseDate(text, now) : dated;
-  const inner = stripTrigger(date.rest);
+  const inner = stripTrigger(date.rest.replace(MINE, ""));
   // "Remind me tomorrow to call": the date stood between the order and its "to".
   const whole = dropTail(triggered || inner.triggered ? inner.text.replace(/^to\s+/i, "") : inner.text);
   // Another hour that is left there belongs to something else: a name with a wrong time in it is worse than a short one.
   const second = date.explicitTime ? dateSpans(whole, now).find(({ from, hasHour }) => hasHour && from > 0) : undefined;
   const named = planTitle(withoutReason(second === undefined ? whole : dropTail(whole.slice(0, second.from))));
-  if (named === "" || isOnlyCorrection(named) || (!triggered && !inner.triggered && comesByItself(named))) return null;
+  // "Write down: the code of the door is 4512" is kept in the note, there is nothing to do.
+  if (/^запиши[\s:,]/i.test(noted) && date.dueAt === null && !startsWithVerb(named)) return null;
+  if (named === "" || IS_STATE.test(named) || isOnlyCorrection(named) || (!triggered && !inner.triggered && comesByItself(named))) return null;
   const title = date.dueAt === null ? named : planTitle(named.replace(WILL_BE, ""));
   if (title === "") return null;
   const lower = normalise(title);
@@ -441,6 +455,12 @@ const toItem = (segment: string, now: Date): StructureItem | null => {
   };
 };
 
+/** "See what is charged every month": the repeat belongs to what is charged, not to the plan. */
+const WHICH_REPEATS = new RegExp(`((?:^|\\s)(?:что|що|котор\\S*|which|what)\\s[^.!?]*?)\\s+(?:кажд\\S+|кожн\\S+|every)\\s+(?:день|дня|недел\\S*|тиж\\S*|месяц\\S*|місяц\\S*|day|week|month)(?![${W}])`, "i");
+/** "I leave at 6:40, up at four": before a morning departure four is the morning too, not the afternoon. */
+const GETS_READY = /^(?:выехать|выезжать|выйти|встать|виїхати|виїжджати|вийти|встати|leave|get up|wake up)(?!\p{L})/iu;
+/** "I am busy", "it is there": how things are on that day, and nothing to do. "He arrives" is asked about. */
+const IS_STATE = new RegExp(`^(?:я|ты|ти|он|она|оно|они|мы|він|вона|воно|вони|ми|i|it|he|she|they|we)(?:'m|'s|'re)?\\s+(?:(?:там|тут|уже|вже|ещё|еще|ще|буду|будет|буде|am|is|are|will\\s+be)\\s+)*(?:лежит|лежить|занят[аы]?|зайнят[ийаі]+|свобод[а-яё]+|вільн[а-яії]+|busy|free|there|here)[.!]?$`, "i");
 const OPEN_HOURS = new RegExp(`(?<![${W}])(?:працю(?:є|ють)|работа(?:ет|ют)|відкрит\\S*|открыт\\S*|(?:is|are)\\s+open|opens?|opening\\s+hours|works)(?![${W}])`, "i");
 const LIST_VERB = new RegExp(`(?<![${W}])(buy|get|pick up|grab|order|купити|придбати|замовити|взяти)\\s+(.+)$`, "i");
 
@@ -587,8 +607,26 @@ const structured = (input: StructureInput, own: string, foreign: Foreign | null)
   const named: Pick<StructureItem, "dueAt" | "repeat">[] = [];
   /** `day`: named before the lead that has cut this piece off its sentence. */
   const queue: { line: string; index: number; day?: string | null }[] = plannable.map((line, index) => ({ line, index }));
+  // "Tomorrow at ten the call. Then in the evening mom": the evening of tomorrow, also after a full stop.
+  let lastNamed: string | null = null;
   for (let at = 0; at < queue.length; at += 1) {
-    const { line, index, day: before = null } = queue[at] ?? { line: "", index: 0 };
+    const { line, index, day: given = null } = queue[at] ?? { line: "", index: 0 };
+    const before = given ?? (THEN_FIRST.test(line) ? lastNamed : null);
+    lastNamed = lastDay(line, input.now) ?? lastNamed;
+    const ahead = readAhead(line, input.now);
+    const event = items.at(-1);
+    // "Tomorrow at two remind me to print it an hour before": in front stands the date of the order, not another plan.
+    const front = ahead === null ? null : parseDate(ahead.before, input.now);
+    if (ahead !== null && front !== null && front.dueAt !== null && /\p{L}/u.test(front.rest)) {
+      queue.splice(at + 1, 0, { line: ahead.before, index }, { line: line.slice(ahead.before.length).trim(), index });
+      continue;
+    }
+    if (ahead !== null && ahead.before === "" && event?.dueAt != null) {
+      const due = new Date(Date.parse(event.dueAt) - (event.allDay ? 0 : ahead.minutes * 60_000));
+      // The event has no hour yet, so nobody knows when "half an hour before" is: the person says it.
+      items.push({ kind: event.allDay ? "task" : "reminder", title: planTitle(ahead.title), dueAt: toOffsetIso(due), allDay: event.allDay, repeat: event.repeat, quote: line, ...(event.allDay || due <= input.now ? { isDoubtful: true } : {}) });
+      continue;
+    }
     const { minutes: lead, rest: whole, next, isAhead } = readLead(line, input.now);
     if (next !== undefined) queue.splice(at + 1, 0, { line: next, index, day: lastDay(whole, input.now) ?? before });
     const spoken = spellHours(spellRanges(whole, input.now), input.now);
@@ -619,6 +657,18 @@ const structured = (input: StructureInput, own: string, foreign: Foreign | null)
       if (off !== null && off.dueAt === null && previous?.dueAt != null && isCancelled(clause)) items[items.length - 1] = { ...previous, isDoubtful: true, isUnknown: undefined };
       const isUnsure = read !== null && (read.dueAt !== null || strange !== undefined) && (isUnsettled(line) || unsure.some((words) => normalise(clause).includes(words)));
       const dated = read === null ? null : inOrder(read, clause, [...named, ...items], input.now);
+      const flight = items.at(-1);
+      // "A run at 7 if I wake up": the condition is not a plan, and its hour is that of the run.
+      if (dated?.dueAt != null && !dated.allDay && flight?.dueAt?.slice(0, 10) === dated.dueAt.slice(0, 10) && items.length > from && /^(?:если|якщо|if)\s/i.test(dated.title)) {
+        items[items.length - 1] = { ...flight, dueAt: dated.dueAt, allDay: false, isDoubtful: true };
+        continue;
+      }
+      if (dated?.dueAt != null && flight?.dueAt != null && !dated.allDay && !flight.allDay && GETS_READY.test(dated.title) && dated.dueAt.slice(0, 10) === flight.dueAt.slice(0, 10)) {
+        const early = new Date(Date.parse(dated.dueAt) - 12 * 3_600_000);
+        if (early.getDate() === new Date(dated.dueAt).getDate() && dated.dueAt > flight.dueAt && toOffsetIso(early) < flight.dueAt && !/\d{2}:\d/.test(clause)) dated.dueAt = toOffsetIso(early);
+        // Nobody knows whether the flight is in the morning, so nobody knows it of this hour either.
+        else if (flight.isDoubtful === true && !/\d{2}:\d/.test(clause)) dated.isDoubtful = true;
+      }
       const found = isUnsure && dated !== null ? { ...dated, isDoubtful: true, isUnknown: undefined } : dated;
       const things = listed.get(line);
       const item = found === null || things === undefined || found.title.includes(" ") ? found : { ...found, title: cut(`${found.title} ${things.map((thing) => thing.charAt(0).toLowerCase() + thing.slice(1)).join(", ")}`, 80) };
@@ -637,7 +687,7 @@ const structured = (input: StructureInput, own: string, foreign: Foreign | null)
     // "Meeting at eleven, remind me half an hour before", also as a sentence of its own right after the plan.
     const own = isAhead === true ? from : items.length - 1;
     const last = items[own];
-    if (lead !== null && last !== undefined && last.dueAt !== null && !last.allDay && (items.length > from || whole === "")) items[own] = { ...last, kind: "event", lead };
+    if (lead !== null && last !== undefined && last.dueAt !== null && !last.allDay && (items.length > from || whole === "")) for (let one = own; one >= from || one === own; one -= 1) { const plan = items[one]; if (plan?.title === last.title && plan.repeat === last.repeat && plan.dueAt?.slice(11) === last.dueAt.slice(11)) items[one] = { ...plan, kind: "event", lead }; }
   }
 
   const cleanText = isUserFormatted
@@ -682,13 +732,29 @@ const withDays = (clauses: string[], now: Date, before: string | null): string[]
 const dayOf = (words: string, now: Date): string | null => { const said = parseDate(words, now); return said.allDay && said.repeat === null ? words : null; };
 const lastDay = (text: string, now: Date): string | null => { const last = dateWords(text, now).days.at(-1); return last === undefined ? null : dayOf(last, now); };
 /** "On Tuesday…, on Wednesday…, on Thursday at 15:30" said on a Thursday: the days go in order, so it is the next one. Across full stops too: a model puts them where none were said, and the day must not move by a week. */
-const inOrder = (item: StructureItem, clause: string, earlier: Pick<StructureItem, "dueAt" | "repeat">[], now: Date): StructureItem => {
+const inOrder = (item: StructureItem, clause: string, earlier: Pick<StructureItem, "dueAt" | "repeat" | "quote">[], now: Date): StructureItem => {
   const today = startOfDay(now);
-  if (item.dueAt === null || item.repeat !== null || !isSameDay(new Date(item.dueAt), now) || !new RegExp(`(?<![${W}])(?:${ANY_WEEKDAY})(?![${W}])`, "i").test(clause)) return item;
-  if (!earlier.some(({ dueAt, repeat }) => dueAt !== null && repeat === null && new Date(dueAt).getTime() >= today.getTime() + DAY)) return item;
+  if (item.dueAt === null || item.repeat !== null || !NAMES_WEEKDAY.test(clause)) return item;
+  const isLate = isSameDay(new Date(item.dueAt), now) && earlier.some(({ dueAt, repeat }) => dueAt !== null && repeat === null && new Date(dueAt).getTime() >= today.getTime() + DAY);
+  if (!isLate && !isSameWeek(new Date(item.dueAt), clause, earlier, now)) return item;
   const next = new Date(item.dueAt);
   next.setDate(next.getDate() + 7);
   return { ...item, dueAt: toOffsetIso(next) };
+};
+const NAMES_WEEKDAY = new RegExp(`(?<![${W}])(?:${ANY_WEEKDAY})(?![${W}])`, "i");
+/** languages/gloss.ts writes "la settimana prossima mercoledì" as "next wednesday", and "qxq" behind it where the week is not sure. */
+const SAYS_NEXT_WEEK = new RegExp(`(?<![${W}])(?:${NEXT_WEEK}|next\\s+(?:${ANY_WEEKDAY})(?!\\s+qxq))(?![${W}])`, "i");
+/** "Next week on Wednesday the dentist, on Friday the lawyer": the week is said once, for both. "A meeting next week, on Wednesday pay the rent" names no day of that week, so its Wednesday is the nearest one. */
+const isSameWeek = (due: Date, clause: string, earlier: Pick<StructureItem, "dueAt" | "quote">[], now: Date): boolean => {
+  const last = earlier.at(-1)?.dueAt;
+  if (last == null || SAYS_NEXT_WEEK.test(clause) || !earlier.some(({ quote = "" }) => SAYS_NEXT_WEEK.test(quote) && NAMES_WEEKDAY.test(quote))) return false;
+  const inWeek = (date: Date): number => (date.getDay() + 6) % 7;
+  const monday = startOfDay(now);
+  monday.setDate(monday.getDate() + 7 - inWeek(now));
+  const sunday = new Date(monday);
+  sunday.setDate(sunday.getDate() + 7);
+  const before = new Date(last);
+  return due < monday && before >= monday && before < sunday && inWeek(due) > inWeek(before);
 };
 
 /** Turns any text into "- [ ]" lines without a model: ready boxes stay, lists and plans are split, other sentences become one line each. */

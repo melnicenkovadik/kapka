@@ -3,7 +3,7 @@ import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import type { BottomTabBarProps } from "expo-router/js-tabs";
 import { router } from "expo-router";
-import { Alert, Platform, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
+import { Alert, Keyboard, Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -62,6 +62,20 @@ export const RoundButton = ({ icon, label, onPress, more }: { icon: IconName; la
     <Pressable onPress={onPress} onLongPress={more?.run} accessibilityRole="button" accessibilityLabel={label} accessibilityActions={more === undefined ? undefined : [{ name: "longpress", label: more.label }]} onAccessibilityAction={more?.run}
       style={(state) => [capsule, { width: HEIGHT, borderWidth: 0, backgroundColor: c.accent, alignItems: "center", justifyContent: "center", transform: [{ scale: state.pressed ? 0.94 : 1 }] }]}>
       <Icon name={icon} color="accentText" filled={icon === "drop"} />
+    </Pressable>
+  );
+};
+
+/** Only while the keyboard is there: a page that is one big field has no other place to tap. */
+export const HideKeyboard = ({ style }: { style?: StyleProp<ViewStyle> }) => {
+  const { t } = useI18n();
+  const { c, shadow } = useTheme();
+  const isTyping = useKeyboardState((state) => state.isVisible);
+  if (!isTyping) return null;
+  return (
+    <Pressable onPress={() => Keyboard.dismiss()} hitSlop={6} accessibilityRole="button" accessibilityLabel={t("hideKeyboard")}
+      style={(state) => [{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: c.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, shadowColor: "#000", shadowOffset: { width: 0, height: shadow.y }, shadowRadius: shadow.blur / 2, shadowOpacity: shadow.opacity, transform: [{ scale: state.pressed ? 0.94 : 1 }] }, style]}>
+      <Icon name="keyboard" />
     </Pressable>
   );
 };

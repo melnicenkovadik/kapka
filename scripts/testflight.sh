@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.."
 : "${ASC_KEY_ID:?}" "${ASC_ISSUER_ID:?}"
 # The address of a site under development stays out: the app has the real one inside. Made-up notes and the "Developer" page stay out, see src/qa/README.md.
 unset EXPO_PUBLIC_QA EXPO_PUBLIC_API_URL
+# The way through the internet while the model downloads, SPEC 24.15. BRIDGE= builds without it.
+BRIDGE="${BRIDGE-https://kapka-nu.vercel.app}"; export EXPO_PUBLIC_BRIDGE_URL="$BRIDGE"
 KEY="$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8"
 AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 OUT=.tmp-run/testflight
@@ -30,8 +32,12 @@ xcodebuild archive -workspace ios/Kapka.xcworkspace -scheme Kapka -configuration
 # A local signature only carries the entitlements; the export below replaces it with the store one.
 APP="$OUT/Kapka.xcarchive/Products/Applications/Kapka.app"
 bash scripts/no-qa.sh "$APP"
+# EXPO_PUBLIC_FRESH=1 makes a build for TestFlight only, see `asNew` in src/services/store.ts. It must never reach the App Store.
+if grep -aqF fresh_restored "$APP/main.jsbundle"; then HAS_FRESH=1; else HAS_FRESH=; fi
+[ "$HAS_FRESH" = "${EXPO_PUBLIC_FRESH:-}" ] || { echo "EXPO_PUBLIC_FRESH is '${EXPO_PUBLIC_FRESH:-}', and the bundle says '$HAS_FRESH': clear the Metro cache" >&2; exit 1; }
 # WHY look inside: a variable that does not reach the bundle leaves no error, only the test store.
 grep -aqF "$EXPO_PUBLIC_RC_IOS_KEY" "$APP/main.jsbundle" || { echo "The RevenueCat key is not in the app" >&2; exit 1; }
+[ -z "$BRIDGE" ] || grep -aqE "bridge/" "$APP/main.jsbundle" || { echo "The bridge is not in the app" >&2; exit 1; }
 ! grep -aqE "https?://localhost:3210" "$APP/main.jsbundle" || { echo "The app points at localhost" >&2; exit 1; }
 find "$APP/Frameworks" -maxdepth 1 -name "*.framework" -exec codesign -f -s - {} \;
 for NAME in ExpoWidgetsTarget expo-sharing-extension; do

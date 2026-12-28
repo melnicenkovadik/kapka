@@ -15,6 +15,14 @@ const VERB = /^[а-яіїєґ'’]{3,}(?:ти|тися|тись)$/;
 
 /** Recognisers write "п'ятницю" with a straight mark, while every page of the app says "П’ятниця". Only for words that nobody typed. */
 export const curlApostrophes = (text: string): string => text.replace(/(?<=\p{L})['ʼ`](?=\p{L})/gu, "’");
+/**
+ * "В шесть" comes back from a recogniser as "в 06:00", and that is surely the morning for everything that reads it. Nobody has said so: the hour is written as it was heard, "в 6".
+ * Only after a word with which a bare number is read as an hour: "from 9", "з 9", "à 9" may be anything, and the hour was lost. An hour that Kapka's own pack has marked with "(?)" stays as it is.
+ */
+const HEARD_HOUR = /(?<=(?<![\p{L}\p{N}])(?:в|во|о|об|к|до|після|после|на|at|by|after|around|about|alle|dalle|entro le|a las|um|gegen|ab|bis|avant) )(?:0([1-9])|([1-9]|1[01])):([0-5]\d)(?![\d:]|\s*\(\?\)|\s*[-–—])/giu;
+const saidHours = (text: string): string => text.replace(HEARD_HOUR, (_, short: string | undefined, long: string | undefined, minutes: string) => `${short ?? long}${minutes === "00" ? "" : `:${minutes}`}`);
+/** What a recogniser wrote, as the app keeps it. */
+export const asSaid = (text: string): string => saidHours(curlApostrophes(text));
 /** What a model or a rule writes about a text has the apostrophes of that text: a person who types straight ones keeps them. */
 export const withApostrophesOf = (source: string, text: string): string => (source.includes("'") ? text : curlApostrophes(text));
 
@@ -32,7 +40,7 @@ export const calmCapitals = (text: string): string =>
  * WHY: iOS 18 sends the last phrase as final more than once (each pause, then the end of the session), so the same words arrive again.
  */
 export const joinSpeech = (said: string, next: string): string => {
-  const [a, b] = [said.trim(), next.trim()];
+  const [a, b] = [asSaid(said.trim()), asSaid(next.trim())];
   const [left, right] = [words(a), words(b)];
   if (right.length === 0) return calmCapitals(a);
   if (left.length === 0) return calmCapitals(b);

@@ -9,8 +9,8 @@ import { SettingsPage } from "@/features/settings-page";
 import { useI18n } from "@/i18n";
 import { inGb } from "@/lib/phone-models";
 import { brokenEngine, isAiOn, readySource } from "@/services/ai";
-import { agreeToBridge, leaveBridge, mayAgree, useAgreed } from "@/services/bridge";
-import { usePro } from "@/services/entitlement";
+import { agreeToBridge, leaveBridge, mayAgree, useAgreed, useSaidYes } from "@/services/bridge";
+import { usePro, useTrial } from "@/services/entitlement";
 import { VENDOR_NAMES } from "@/services/keys";
 import { hasPhoneModels } from "@/services/phone-fit";
 import { activePhoneModel, turnOnPhoneAi, usePhoneModels } from "@/services/phone-models";
@@ -37,6 +37,8 @@ export default function AiSettings() {
   const settings = useSettings();
   const isPro = usePro();
   const isAgreed = useAgreed();
+  const hasSaidYes = useSaidYes();
+  const isTrial = useTrial();
   const isBroken = useLive(brokenEngine) !== null;
   const { aiSource, aiBefore, keys, keyVendor } = settings;
   const key = keys[keyVendor];
@@ -57,7 +59,7 @@ export default function AiSettings() {
   return (
     <SettingsPage title={t("aiSource")}>
       <EngineCard />
-      {!isOn || isBroken || isComing || readySource(settings, isPro) === aiSource ? null : <Banner icon="alert" title={t("sourceNotReady")} />}
+      {!isOn || isBroken || isComing || readySource(settings, isPro) !== "rules" ? null : <Banner icon="alert" title={t("sourceNotReady")} />}
       <List plain>
         {hasPhoneModels || hasKey ? <Row title={t("sortWithAi")} isOn={isOn} onPress={flip} /> : null}
         {!hasPhoneModels || hasChoice || isComing ? null : <Row title={t("source_model")} sub={strength} chevron onPress={openModels} />}
@@ -70,7 +72,7 @@ export default function AiSettings() {
         </View>
       ) : null}
       {isComing ? <View style={{ paddingVertical: 12 }}><DownloadStrip /></View> : null}
-      {isComing && isPro && aiSource === "model" && mayAgree() ? <List plain><Row wrap title={t("bridgeSwitch")} sub={t("bridgeWhat")} isOn={isAgreed} onPress={() => (isAgreed ? leaveBridge() : agreeToBridge())} /></List> : null}
+      {(isComing || isTrial || hasSaidYes) && isPro && aiSource === "model" && mayAgree() ? <List plain><Row wrap title={t("bridgeSwitch")} sub={t("bridgeWhat")} isOn={isAgreed} onPress={() => (isAgreed ? leaveBridge() : agreeToBridge())} /></List> : null}
       {hasChoice ? <List plain><Row title={t("otherPhoneModels")} chevron onPress={openModels} /></List> : null}
       {aiSource === "model" && !isPro ? <View style={{ paddingTop: 12 }}><ProBanner /></View> : null}
     </SettingsPage>

@@ -37,7 +37,7 @@ it.each<[number, string[], string[]]>([
 ])("a model that forgets reminders does not lose them, at %i:00", async (hour, made, offered) => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 24, hour) });
   onTestFinished(() => { vi.useRealTimers(); });
-  world.model = model(async () => answer({ items: [{ kind: "task", title: "Помити лоток кота", dueAt: null, allDay: false, repeat: null }] }));
+  world.model = { ...model(async () => answer({ items: [{ kind: "task", title: "Помити лоток кота", dueAt: null, allDay: false, repeat: null }] })), engine: "local/test" };
   const id = createNote({ body: "Сьогодні ввечері нагадай мені закачати фільм месники завтра ввечері нагадай мені помити лоток коту а через 3 дні створи нагадування про те що треба випустити застосунок у App Store", source: "voice" });
   await processNote(id);
   expect(listForNote(id).map(({ title, dueAt }) => [title, dueAt !== null]).sort()).toEqual(made.map((title) => [title, true]));
@@ -343,7 +343,9 @@ describe("a model only adds to what the rules made", () => {
     expect(listForNote(id).map(({ dueAt }) => dueAt)).toEqual([at(25, 8), at(25, 10)]);
   });
   it("17: Find tasks in Ask goes through the same merge and the same executor", async () => {
+    // Only the model on the phone is not believed when it names an hour that nobody has said. One on a server is asked about.
     meanwhile(() => undefined, [item("Meeting with Alice", at(25, 11), { kind: "event" })]);
+    if (world.model !== null) world.model = { ...world.model, engine: "local/test" };
     const id = createNote({ body: "Call Alice tomorrow at 9 am", source: "text" });
     const { items } = await findPlans(getNote(id)!, "Call Alice tomorrow at 9 am");
     expect(items).toContainEqual(expect.objectContaining({ title: "Call Alice", dueAt: at(25, 9) }));

@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Alert, AppState, Linking, ScrollView, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { HideKeyboard } from "@/features/bars";
 import { BodyEditor, type BodyEditorRef } from "@/features/body-editor";
 import { choosePictures } from "@/features/pictures";
 import { useI18n } from "@/i18n";
@@ -90,9 +91,10 @@ export default function TextCapture() {
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
           <BodyEditor ref={editor} body={body} onChange={setBody} autoFocus placeholder={t("sayExample")} minHeight={240} />
         </ScrollView>
-        <View style={{ flexDirection: "row", gap: 8, paddingHorizontal: 16, paddingVertical: 12 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 12 }}>
           <Chip icon={pictures.length === 0 ? "image" : "check"} title={pictures.length === 0 ? t("photo") : `${t("photo")}, ${pictures.length}`} onPress={addPhoto} />
           <Chip icon="list" label={t("checklist")} onPress={() => editor.current?.addCheck()} />
+          <HideKeyboard style={{ marginLeft: "auto" }} />
         </View>
       </KeyboardAvoidingView>
     </Screen>

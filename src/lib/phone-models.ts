@@ -57,9 +57,6 @@ export const minutesLeft = (samples: readonly Sample[], total: number): number |
   return ms < 60_000 ? 0 : Math.round(ms / 60_000);
 };
 
-/** Wi-Fi at home gives about 7 MB a second. */
-export const minutesOnWifi = (bytes: number): number => Math.max(1, Math.round(bytes / 7e6 / 60));
-
 /** "0.43", "12" in the person's own format. */
 export const inGb = (bytes: number, locale: string): string =>
   new Intl.NumberFormat(locale, { minimumFractionDigits: bytes < 10 * GB ? 2 : 0, maximumFractionDigits: bytes < 10 * GB ? 2 : 0 }).format(bytes / GB);

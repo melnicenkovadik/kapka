@@ -10,9 +10,12 @@ const lines = (body: string, { from, to }: Range, text: string): string => {
   return `${before}${before === "" || before.endsWith("\n") ? "" : "\n"}${text}${after === "" || after.startsWith("\n") ? "" : "\n"}${after}`;
 };
 
-/** The body after "Accept". A summary goes above the note and a continuation below the text: neither replaces anything. */
+/** Boxes with nothing in them and gaps between lines say nothing: a model neither reads nor returns them. */
+export const withoutEmpty = (text: string): string =>
+  text.split("\n").filter((line) => !/^\s*[-*•](?:\s*\[[ xXхХ]?\])?\s*$/.test(line)).join("\n").replace(/\n(?:[^\S\n]*\n){2,}/g, "\n\n").trim();
+
+/** The body after a change. The result takes the place of the text; only a continuation goes below it. */
 export const applyEdit = (body: string, range: Range, action: EditAction, result: string): string => {
-  if (action === "summarize") return `${result}\n\n${body}`;
   if (action === "checklist") return lines(body, range, result);
   if (action !== "continue") return body.slice(0, range.from) + result + body.slice(range.to);
   const before = body.slice(0, range.to).trimEnd();

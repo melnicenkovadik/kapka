@@ -1,4 +1,5 @@
 import { router } from "expo-router";
+import { openBrowserAsync } from "expo-web-browser";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, AppState, KeyboardAvoidingView, Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -6,6 +7,7 @@ import { write } from "@/db/client";
 import { kvDelete, kvGet, kvSet } from "@/db/kv";
 import { updateSettings, useSettings } from "@/db/settings";
 import { missAi } from "@/features/ai-start";
+import { Panel } from "@/features/choose-folder";
 import { connectCalendar, connectReminders } from "@/features/connect";
 import { createFirstFolders, FIRST_FOLDERS, OWN_COLOR, type FolderKey } from "@/features/default-folders";
 import { DownloadStrip } from "@/features/home-cards";
@@ -14,8 +16,9 @@ import { SPEECH_LANGUAGES } from "@/features/speech-languages";
 import { useStore } from "@/features/use-store";
 import { speechLocale, useI18n } from "@/i18n";
 import { LANGUAGE_NAMES, LANGUAGES } from "@/i18n/langs";
-import { inGb, minutesOnWifi } from "@/lib/phone-models";
-import { TRIAL_DAYS } from "@/lib/plans";
+import { inGb } from "@/lib/phone-models";
+import { PERIOD_MONTHS, TRIAL_DAYS } from "@/lib/plans";
+import { legalUrl } from "@/features/legal";
 import { agreeToBridge, HAS_BRIDGE } from "@/services/bridge";
 import { isPro } from "@/services/entitlement";
 import { askNotifications } from "@/services/notifications";
@@ -25,7 +28,7 @@ import { downloadSpeechPack } from "@/services/phone-speech";
 import { tap } from "@/services/plans";
 import { askSpeech } from "@/services/speech";
 import { labelColor, useTheme } from "@/theme/theme";
-import { Button, IconButton, Mini, Screen, Section, TopBar } from "@/ui/kit";
+import { Button, Check, IconButton, Mini, Screen, Section, TopBar } from "@/ui/kit";
 import { FOOT_AT, Slime } from "@/ui/slime";
 import { Icon, textStyle, Txt, type IconName } from "@/ui/text";
 import { showProblem } from "@/ui/toast";
@@ -245,13 +248,15 @@ const Solo = ({ title, text, onBack, children }: { title: string; text: string; 
 const GROWN = 21;
 
 const PhoneAi = ({ onNext, onBack }: StepProps) => {
-  const { t, tag } = useI18n();
+  const { t, tag, lang } = useI18n();
   const foot = useFoot();
   const { height } = useWindowDimensions();
   const { best } = usePhoneModels();
-  const { plans, mayTry, isAway, isLoading, busy, priceOf, buy } = useStore(() => undefined);
+  const { plans, mayTry, isSale, isAway, isLoading, busy, priceOf, buy } = useStore(() => undefined);
   const [isCancelled, setCancelled] = useState(false);
   const [missing, setMissing] = useState(spaceToFree);
+  const [isAgreed, setAgreed] = useState(false);
+  const [isReading, setReading] = useState(false);
   // Free days that were used before cannot be offered again, and nothing else is sold here.
   const isUsed = plans.proTrialAt !== null && !isPro();
   const isPassed = useRef(false);
@@ -263,7 +268,7 @@ const PhoneAi = ({ onNext, onBack }: StepProps) => {
     if (isAway || isUsed) pass();
   }, [isAway, isUsed]); // eslint-disable-line react-hooks/exhaustive-deps -- `pass` runs once by itself
   useEffect(() => { const subscription = AppState.addEventListener("change", (state) => { if (state === "active") setMissing(spaceToFree()); }); return () => subscription.remove(); }, []);
-  const start = async (isAgreed: boolean) => {
+  const start = async () => {
     tap();
     if (!isPro()) {
       const outcome = await buy("trial");
@@ -272,14 +277,13 @@ const PhoneAi = ({ onNext, onBack }: StepProps) => {
       if (outcome !== "purchased") { missAi(); return pass(); }
     }
     if (isPro()) {
-      if (isAgreed) agreeToBridge();
+      // Nobody gets here without the tick: the button is off until then. Who does not want it skips the step and turns AI on in Settings, where the switch is off.
+      if (HAS_BRIDGE) agreeToBridge();
       turnOnPhoneAi();
     }
     pass();
   };
-  // The yes said before Apple's window still holds when the window is opened again.
-  const [isAgreed, setAgreed] = useState(false);
-  const go = (yes: boolean) => () => { setAgreed(yes); setCancelled(false); start(yes).catch(showProblem); };
+  const go = () => { setCancelled(false); start().catch(showProblem); };
   const wanted = best ?? wantedModel();
   if (wanted === null) return null;
   const size = inGb(wanted.bytes, tag);
@@ -291,29 +295,46 @@ const PhoneAi = ({ onNext, onBack }: StepProps) => {
   );
   if (isCancelled) return (
     <Solo title={t("withoutAi")} text={t("withoutAiText")} onBack={() => setCancelled(false)}>
-      <Button title={t("turnOnFree")} busy={busy !== null} onPress={go(isAgreed)} />
+      <Button title={t("turnOnFree")} busy={busy !== null} onPress={go} />
       <Link title={t("goWithoutAi")} disabled={busy !== null} onPress={onNext} />
     </Solo>
   );
   const price = priceOf("period");
-  const minutes = minutesOnWifi(wanted.bytes);
   const isOff = busy !== null || (isLoading && !isPro());
+  // "I accept the [terms] and …": the word in brackets opens them.
+  const agreeLine = t("agreeLine").split(/[[\]]/);
+  const read = () => { tap(); setReading(true); };
+  const toggle = () => { tap(); setAgreed(!isAgreed); };
   return (
     <Screen>
       <Head step="ai" left={<Back onPress={onBack} />} onSkip={busy === null ? onNext : undefined} />
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 12 }}>
-        <Hero level={GROWN} size={Math.min(240, height * 0.28)} room={0.66} />
-        <Txt v="display" center accessibilityRole="header">{t("aiWillLive")}</Txt>
-        <Txt center weight="500" style={{ marginTop: 8 }}>{t("inGb", { n: size })}</Txt>
-        <View style={{ gap: 8, paddingTop: 16 }}>
-          {HAS_BRIDGE ? <What icon="globe" isPale title={t("whileLoading", { n: minutes })} text={t("bridgeGoes")} /> : <What icon="download" isPale title={t("downloadsFor", { n: minutes })} text={t("notesMeanwhile")} />}
-          <What icon="device" title={t("afterThat")} text={t("staysOnPhone")} />
-        </View>
-        {mayTry && price !== null ? <Txt v="label" center style={{ paddingTop: 14, paddingHorizontal: 10, lineHeight: 21 }}><Txt v="label" weight="700">{t("daysFree", { n: TRIAL_DAYS })}</Txt>{` ${t("daysFreeRest", { price })}`}</Txt> : null}
+      <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: "center", paddingHorizontal: 22, paddingBottom: 12 }}>
+        <Hero level={GROWN} size={Math.min(400, height * 0.45)} room={0.7} />
+        <Txt v="display" center accessibilityRole="header" style={{ fontSize: 40, lineHeight: 46, paddingTop: 16 }}>{isPro() ? t("aiWillLive") : t("daysFree", { n: TRIAL_DAYS })}</Txt>
+        {mayTry && price !== null ? <Txt center style={{ paddingTop: 10, fontSize: 18, lineHeight: 26 }}>{isSale ? t("thenForever", { price }) : t("thenPrice", { price, n: PERIOD_MONTHS })}</Txt> : null}
       </ScrollView>
       <View style={foot}>
-        {HAS_BRIDGE ? <><Button title={t("agreeNow")} busy={isOff} onPress={go(true)} /><Link title={t("startLater")} disabled={isOff} onPress={go(false)} /></> : <Button title={t("startLater")} busy={isOff} onPress={go(false)} />}
+        {HAS_BRIDGE ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 6, paddingBottom: 12 }}>
+            <Check isOn={isAgreed} label={agreeLine.join("")} onPress={toggle} />
+            <Txt onPress={toggle} style={{ flex: 1, fontSize: 16, lineHeight: 21, paddingVertical: 8 }}>
+              {agreeLine[0]}<Txt weight="600" color="accent" accessibilityRole="link" onPress={read} style={{ fontSize: 16, lineHeight: 21, textDecorationLine: "underline" }}>{agreeLine[1]}</Txt>{agreeLine[2]}
+            </Txt>
+          </View>
+        ) : null}
+        <Button title={t(HAS_BRIDGE ? "startNow" : "startLater")} disabled={HAS_BRIDGE && !isAgreed} busy={isOff} onPress={go} />
       </View>
+      <Panel isOpen={isReading} title={t("termsShort")} onClose={() => setReading(false)}>
+        <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}>
+          <What icon="globe" isPale title={t("firstDays", { n: TRIAL_DAYS })} text={t("bridgeGoes")} />
+          <What icon="device" title={t("afterThat")} text={`${t("staysOnPhone")} (${t("inGb", { n: size })})`} />
+          {mayTry && price !== null ? <What icon="clock" isPale title={t("daysFree", { n: TRIAL_DAYS })} text={t("daysFreeRest", { price })} /> : null}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", columnGap: 20 }}>
+            {(["terms", "privacy"] as const).map((page) => <Link key={page} title={t(page === "terms" ? "terms" : "privacyPolicy")} onPress={() => { openBrowserAsync(legalUrl(page, lang)).catch(showProblem); }} />)}
+          </View>
+        </ScrollView>
+        <View style={{ paddingHorizontal: 16 }}><Button title={t("close")} onPress={() => setReading(false)} /></View>
+      </Panel>
     </Screen>
   );
 };

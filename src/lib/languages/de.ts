@@ -40,7 +40,7 @@ export const de: Words = {
   parts: [["morgens|in der früh|früh|am morgen|vormittags|am vormittag|in der frühe", "morning"], ["nachmittags|am nachmittag|mittags", "afternoon"], ["abends|am abend", "evening"], ["nachts|in der nacht", "night"]],
   partOf: [["(?:am )?abend des", "evening"], ["(?:am )?(?:morgen|vormittag) des", "morning"], ["(?:am )?nachmittag des", "afternoon"]],
   after: "(?<!(?:viertel|{MM}|minuten)\\s)nach(?=\\s+(?:{H}\\s*uhr|\\d{1,2}:\\d))|ab(?=\\s+{H}\\s*uhr)",
-  at: "um|gegen|so gegen|so um|ab|kurz vor(?=\\s+{CLOCK})",
+  at: "(?:von|vor)(?=\\s*\\d{1,2}:\\d{2})|um|gegen|so gegen|so um|ab|kurz vor(?=\\s+{CLOCK})",
   by: "bis spätestens|spätestens bis|spätestens am|spätestens um|spätestens|bis zum|bis um|bis|vor(?=\\s+{WD})|vor(?=\\s+{H}\\s*uhr)", until: "bis einschließlich", from: "von|vom|ab|zwischen", to: "bis zum|bis|auf|und(?=\\s+{H}\\s*uhr)", and: "und",
   on: "am|an dem|den|dem|der|vom|zum|für|auf", of: "des", theDay: "am|den|zum",
   counted: "karten|kinder|personen|leute|freunde|kollegen",

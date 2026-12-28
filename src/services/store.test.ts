@@ -3,9 +3,9 @@ import { DAY } from "@/lib/dates";
 import { hasPro, type Plans } from "@/lib/plans";
 
 type Info = { entitlements: { active: Record<string, unknown> }; nonSubscriptionTransactions: { productIdentifier: string; purchaseDate: string }[] };
-const world = vi.hoisted(() => ({ plans: null as unknown, customer: null as unknown, bought: [] as unknown[], packages: [] as unknown[] }));
+const world = vi.hoisted(() => ({ plans: null as unknown, customer: null as unknown, bought: [] as unknown[], packages: [] as unknown[], kv: new Map<string, string>() }));
 vi.mock("@/db/client", () => ({ write: (change: () => void) => change() }));
-vi.mock("@/db/kv", () => ({ kvGet: () => null, kvSet: () => undefined }));
+vi.mock("@/db/kv", () => ({ kvGet: (key: string) => world.kv.get(key) ?? null, kvSet: (key: string, value: string) => { world.kv.set(key, value); } }));
 vi.mock("./store-key", () => ({ HAS_STORE: true, RC_KEY: "appl_test" }));
 vi.mock("./entitlement", () => ({ getPlans: () => world.plans, setPlans: (plans: unknown) => { world.plans = plans; } }));
 vi.mock("react-native-purchases", () => ({
@@ -21,7 +21,7 @@ const { store } = await import("./store");
 const START = Date.parse("2026-12-24T10:00:00Z");
 const bought = (...ids: string[]) => ids.map((productIdentifier) => ({ productIdentifier, purchaseDate: "2026-12-24T10:00:00Z" }));
 const restored = async (info: Info): Promise<Plans> => { world.customer = info; await store.restore(); return world.plans as Plans; };
-beforeEach(() => { world.bought = []; });
+beforeEach(() => { world.bought = []; world.kv.clear(); });
 
 it("the trial gives Pro for seven days without an entitlement", async () => {
   const plans = await restored({ entitlements: { active: {} }, nonSubscriptionTransactions: bought("kapka_pro_trial") });
@@ -42,4 +42,15 @@ it("packages are found by the product, whatever they are called", async () => {
   expect((await store.products()).map(({ id }) => id)).toEqual(["period", "lifetime", "trial"]);
   expect(await store.purchase("trial")).toBe("purchased");
   expect(world.bought).toEqual([world.packages[2]]);
+});
+it("a build for checking the way of a new person does not see what the account bought before", async () => {
+  vi.stubEnv("EXPO_PUBLIC_FRESH", "1");
+  world.packages = [{ product: { identifier: "kapka_pro_trial" } }];
+  world.customer = { entitlements: { active: { pro: { productIdentifier: "kapka_pro_lifetime", expirationDateMillis: null, willRenew: false } } }, nonSubscriptionTransactions: bought("kapka_pro_trial", "kapka_pro_lifetime") };
+  await store.purchase("trial");
+  expect(world.plans).toMatchObject({ pro: false, period: null });
+  expect(hasPro(world.plans as Plans, Date.now())).toBe(true);
+  expect(await store.restore()).toBe(true);
+  expect(world.plans).toMatchObject({ pro: true });
+  vi.unstubAllEnvs();
 });

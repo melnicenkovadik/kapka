@@ -19,6 +19,17 @@ const parse = (bytes: Uint8Array): Wav | null => {
   return null;
 };
 
+/** Where the sound begins in a file that is still being written: its first few kilobytes are enough. Null while there is no such place yet. */
+export const wavSoundStart = (head: Uint8Array): number | null => {
+  const wav = parse(head);
+  return wav === null ? null : wav.data.byteOffset - head.byteOffset;
+};
+/** 16-bit sound as numbers from -1 to 1. */
+export const toSamples = (bytes: Uint8Array): Float32Array => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return Float32Array.from({ length: Math.floor(bytes.length / 2) }, (_, index) => view.getInt16(index * 2, true) / 32768);
+};
+
 export const wavDurationMs = (bytes: Uint8Array): number => {
   const wav = parse(bytes);
   return wav === null || wav.byteRate === 0 ? 0 : Math.round((wav.data.length / wav.byteRate) * 1000);

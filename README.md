@@ -4,7 +4,7 @@ Notes and a planner for iPhone. Say or type a note, and it lands in the right fo
 
 Site: https://kapka-nu.vercel.app
 
-Everything works on the phone. The app has no account and no server of its own: notes stay in SQLite on the device, speech is recognised on the device, and the language model runs on the device. With your own OpenAI key, the text goes straight from the phone to OpenAI.
+Notes stay in SQLite on the phone, speech is recognised on the phone, and there is no account. The language model runs on the phone too, with one exception: in the first 7 days of Kapka Pro, and only after you agree, a note is sent through our server to OpenAI to be sorted or edited. Our server does not store or log the text. With your own OpenAI key, the text goes straight from the phone to OpenAI.
 
 This repository is the source of the app in the App Store. Each release has a tag. The site is not a part of it.
 
@@ -20,7 +20,7 @@ SIM="iPhone 17" npm run ios:sim
 
 The last command makes a build that works without Metro, installs it and opens it. The first build is long. The log is in `.tmp-run/xcode.log`.
 
-No keys are needed. Without a store key the purchases go through a test store inside the app. The simulator has no real speech recognition: the recording screen shows a prepared text and says so. Made-up notes: Settings, For the developer.
+No keys are needed. Without `EXPO_PUBLIC_BRIDGE_URL` the way through our server is off. Without a store key the purchases go through a test store inside the app. The simulator has no real speech recognition: the recording screen shows a prepared text and says so. Made-up notes: Settings, For the developer.
 
 ## Develop
 
@@ -40,7 +40,8 @@ No keys are needed. Without a store key the purchases go through a test store in
 | `src/services` | recording, transcription, sorting, reminders, calendar, purchases, backups |
 | `src/db` | SQLite: notes, folders, reminders, settings |
 | `src/lib` | plain logic with tests: dates, levels, simple rules |
-| `src/kapka-ai` | requests to a model with the user's own key |
+| `src/kapka-ai` | requests to OpenAI with the user's own key |
+| `src/services/bridge.ts` | the first 7 days through our server |
 | `src/i18n` | seven languages |
 | `src/widgets` | widgets |
 | `modules/kapka-native` | Swift: text in photos, translation, downloads in the background |

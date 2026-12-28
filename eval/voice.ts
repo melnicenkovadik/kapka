@@ -52,7 +52,7 @@ const openAi = async (input: StructureInput): Promise<StructureResult> => {
   const result = await recorded(`voice-${CLOUD}`, input, () => model.structure({ ...input, now: toOffsetIso(input.now) }));
   const parts = [{ text: input.text, at: input.now.getTime() }];
   const shown = readShown(result.items, result.cleanText, parts, ([part]) => structureText({ ...input, text: part?.text ?? "" }).items);
-  return shown === null ? { ...result, cleanText: structureText(input).cleanText, items: mergeSaid(result.items, structureText(input).items, parts, input.now) } : { ...result, items: shown };
+  return shown === null ? { ...result, cleanText: structureText(input).cleanText, items: mergeSaid(result.items, structureText(input).items, parts, input.now, true) } : { ...result, items: shown };
 };
 const local = (name: string) => (input: StructureInput): Promise<StructureResult> => sortNote((question) => recorded(`voice-${name}`, question, () => askServer(question)), input, name.startsWith("Qwen"));
 /** As in src/services/orders.ts: what the note is told to be is done first, and the engine gets the words without it. */

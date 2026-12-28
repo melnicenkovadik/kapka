@@ -16,7 +16,7 @@ import type { Foreign } from "@/lib/languages/words";
 import type { Ask } from "@/lib/note-tasks";
 import { kapkaNative } from "@modules/kapka-native";
 import { runActions } from "./actions";
-import { activeModel, problemOf, readySource, type AiProblem } from "./ai";
+import { activeModel, problemOf, ownSource, type AiProblem } from "./ai";
 import { hasPhoneModels } from "./phone-fit";
 import { phoneMind } from "./phone-ai";
 import { activePhoneModel, modelToCome, usePhoneModels } from "./phone-models";
@@ -48,8 +48,8 @@ const SHOW_MS = 500;
 
 /** What answers about all notes now. The way through the internet does not: the consent for it was about one note at a time. */
 export const askEngine = (settings: Settings = getSettings(), hasPro?: boolean): "model" | "key" | null => {
-  const source = readySource(settings, hasPro);
-  return source === "model" || source === "key" ? source : null;
+  const source = ownSource(settings, hasPro);
+  return source === "rules" ? null : source;
 };
 /** A phone that runs no model and has no key gets no button, and so does one that searches badly in the language of the person. */
 export const canAskAll = (settings: Settings): boolean =>
@@ -80,7 +80,7 @@ const askedOf = (note: Note): AskedNote => {
 type Mind = { ask: Ask; judge: Judge; limits: Limits };
 const mindOf = async (signal: AbortSignal): Promise<Mind> => {
   if (askEngine() === "key") {
-    const model = await activeModel();
+    const model = await activeModel({ isForMany: true });
     const answer = model?.answer;
     if (answer === undefined) throw new AiError("invalid_key");
     const ask: Ask = async ({ system, examples, input, schema }) => {

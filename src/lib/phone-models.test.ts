@@ -1,14 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { addSample, fitsMemory, inGb, minutesLeft, minutesOnWifi, missingSpace, PHONE_MODELS, recommended } from "./phone-models";
+import { addSample, fitsMemory, inGb, minutesLeft, missingSpace, PHONE_MODELS, recommended } from "./phone-models";
 
 const [small] = PHONE_MODELS;
 const e2b = PHONE_MODELS.find((model) => model.id === "gemma4-e2b");
 
 describe("models on the phone", () => {
-  it("says how long a download takes in whole minutes", () => {
-    expect(minutesOnWifi(428_970_080)).toBe(1);
-    expect(minutesOnWifi(1_282_439_264)).toBe(3);
-  });
   it("asks to free only what is missing", () => {
     if (small === undefined) throw new Error("empty registry");
     expect(missingSpace(small, 0, 10e9)).toBe(0);

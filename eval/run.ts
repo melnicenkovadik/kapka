@@ -65,7 +65,7 @@ const openAi = (model: string): Engine => {
     // As in src/services/pipeline.ts: the plans are read from the text that is shown.
     const parts = [{ text: input.text, at: input.now.getTime() }];
     const shown = readShown(result.items, result.cleanText, parts, ([part]) => structureText({ ...input, text: part?.text ?? "" }).items);
-    return shown === null ? { ...result, cleanText: structureText(input).cleanText, items: mergeSaid(result.items, structureText(input).items, parts, input.now) } : { ...result, items: shown };
+    return shown === null ? { ...result, cleanText: structureText(input).cleanText, items: mergeSaid(result.items, structureText(input).items, parts, input.now, true) } : { ...result, items: shown };
   };
 };
 

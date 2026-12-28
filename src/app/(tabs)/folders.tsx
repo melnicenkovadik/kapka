@@ -5,27 +5,21 @@ import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { useLive } from "@/db/client";
 import { listFolders } from "@/db/folders";
-import { countLoose, countNotes, countOpen, countTrash, listImages, listTags } from "@/db/notes";
+import { countLoose, countNotes, countTrash, listImages, listTags } from "@/db/notes";
 import { isSameTag } from "@/lib/tags";
 import { updateSettings, useSettings } from "@/db/settings";
 import { AskAllLink } from "@/features/ask-all-link";
 import { useBarInset } from "@/features/bars";
 import { FolderTile } from "@/features/folder-tile";
-import { SuggestBanner } from "@/features/suggest-banner";
-import { TidyBanner } from "@/features/tidy-banner";
-import { openTidy } from "@/features/pro";
+import { Sorting } from "@/features/sorting";
 import { useI18n } from "@/i18n";
 import { mediaUri } from "@/services/files";
-import { canSuggest, startSuggest, useSuggest } from "@/services/suggest";
-import { useLastTidy, useTidy } from "@/services/tidy";
+import { useLastTidy } from "@/services/tidy";
 import { useTheme } from "@/theme/theme";
 import { Chip, Chips, Empty, IconButton, List, Row, Screen, Section, Tint, TopBar } from "@/ui/kit";
 import { Txt, type IconName } from "@/ui/text";
-import { showProblem } from "@/ui/toast";
 
 const TAGS_SHOWN = 8;
-/** Fewer notes need no tidying. */
-const TIDY_FROM = 5;
 const PHOTOS_SHOWN = 4;
 /** Letters this big leave a tile of half the width no room for a name. */
 const ONE_COLUMN_FROM = 1.4;
@@ -55,7 +49,6 @@ export default function Folders() {
   const folders = useLive(listFolders);
   const loose = useLive(countLoose);
   const total = useLive(countNotes);
-  const waiting = useLive(countOpen);
   const tags = useLive(listTags);
   const trash = useLive(countTrash);
   const { foldersView } = useSettings();
@@ -64,10 +57,6 @@ export default function Folders() {
   const { motion } = useTheme();
   const paddingBottom = useBarInset();
   const last = useLastTidy();
-  const tidy = useTidy();
-  const suggested = useSuggest();
-  const isAble = useLive(canSuggest);
-  const isBusy = tidy !== null || last !== null || suggested !== null;
   const [isAll, setAll] = useState(false);
   const open = (id: string) => router.push(`/folder/${id}`);
   const edit = (id: string) => router.push({ pathname: "/folder/edit", params: { id } });
@@ -82,15 +71,7 @@ export default function Folders() {
       )} />
       <ScrollView contentContainerStyle={{ paddingBottom }} showsVerticalScrollIndicator={false}>
         {total > 0 ? <AskAllLink /> : null}
-        {suggested === null ? <TidyBanner /> : <SuggestBanner />}
-        {isBusy || total < TIDY_FROM || (waiting === 0 && !isAble) ? null : (
-          <View style={{ paddingBottom: 14 }}>
-            <Chips wrap>
-              {waiting === 0 || (folders.length === 0 && isAble) ? null : <Chip icon="broom" title={t("sortNotes", { n: waiting })} onPress={openTidy} />}
-              {isAble ? <Chip icon="folder" title={t("suggestFolders")} onPress={() => { startSuggest().catch(showProblem); }} /> : null}
-            </Chips>
-          </View>
-        )}
+        <Sorting />
         {folders.length === 0 ? <Empty title={t("noFoldersYet")} action={t("newFolder")} onAction={add} /> : null}
         {/* A note without a folder has to be found here too, otherwise it looks lost. */}
         <Animated.View key={foldersView} entering={FadeIn.duration(motion.fast)}>

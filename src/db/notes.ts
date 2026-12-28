@@ -3,6 +3,8 @@ import type { SQLiteBindValue } from "expo-sqlite";
 import type { NoteSource } from "@/lib/types";
 import { all, first, run, write } from "./client";
 import { ftsQuery } from "./fts";
+import { kvDelete, kvGet, kvSet } from "./kv";
+import { queue } from "./queue";
 
 export type SortState = "raw" | "sorting" | "sorted" | "failed";
 /** Who put a note into its folder. `model`: one that is good at folders; what a weak one or the simple rules did may be done better. */
@@ -11,6 +13,7 @@ export type Note = {
   id: string; title: string; body: string; rawText: string; summary: string | null; folderId: string | null;
   pinned: boolean; color: string | null; source: NoteSource; audioFile: string | null; audioMs: number; sortState: SortState; engine: string | null;
   createdAt: number; updatedAt: number; deletedAt: number | null; tags: string[]; cover: string | null; openReminders: number;
+  /** The nearest plan that is not done. */ nextPlan: { title: string; dueAt: number | null; allDay: boolean } | null;
   /** Made by the first-run tour. Editing one makes it an ordinary note. */
   isExample: boolean;
   placedBy: PlacedBy | null;
@@ -18,7 +21,7 @@ export type Note = {
 type NoteRow = {
   id: string; title: string; body: string; raw_text: string; summary: string | null; folder_id: string | null;
   pinned: number; color: string | null; source: NoteSource; audio_file: string | null; audio_ms: number; sort_state: SortState; engine: string | null;
-  created_at: number; updated_at: number; deleted_at: number | null; tags: string | null; cover: string | null; open_reminders: number; is_example: number; placed_by: PlacedBy | null;
+  created_at: number; updated_at: number; deleted_at: number | null; tags: string | null; cover: string | null; open_reminders: number; next_plan: string | null; is_example: number; placed_by: PlacedBy | null;
 };
 export type NoteFilter = {
   query?: string; folderId?: string | "none"; tag?: string; source?: NoteSource; pinned?: boolean; hasReminder?: boolean; trash?: boolean; /** Pinned notes stay among the others. */ byDate?: boolean; limit?: number;
@@ -27,14 +30,20 @@ export type NoteFilter = {
 const SELECT = `SELECT n.*,
   (SELECT group_concat(tag, char(10)) FROM (SELECT tag FROM note_tags WHERE note_id = n.id ORDER BY tag)) AS tags,
   (SELECT file FROM images WHERE note_id = n.id ORDER BY created_at LIMIT 1) AS cover,
-  (SELECT count(*) FROM reminders WHERE note_id = n.id AND done_at IS NULL) AS open_reminders
+  (SELECT count(*) FROM reminders WHERE note_id = n.id AND done_at IS NULL) AS open_reminders,
+  (SELECT json_object('title', title, 'dueAt', due_at, 'allDay', all_day) FROM reminders WHERE note_id = n.id AND done_at IS NULL ORDER BY due_at IS NULL, due_at, created_at LIMIT 1) AS next_plan
   FROM notes n`;
 
+const toPlan = (json: string): Note["nextPlan"] => {
+  // WHY: written by the query above, where SQLite has no booleans.
+  const plan = JSON.parse(json) as { title: string; dueAt: number | null; allDay: number };
+  return { ...plan, allDay: plan.allDay === 1 };
+};
 const toNote = (row: NoteRow): Note => ({
   id: row.id, title: row.title, body: row.body, rawText: row.raw_text, summary: row.summary, folderId: row.folder_id,
   pinned: row.pinned === 1, color: row.color, source: row.source, audioFile: row.audio_file, audioMs: row.audio_ms, sortState: row.sort_state, engine: row.engine,
   createdAt: row.created_at, updatedAt: row.updated_at, deletedAt: row.deleted_at,
-  tags: row.tags === null ? [] : row.tags.split("\n"), cover: row.cover, openReminders: row.open_reminders, isExample: row.is_example === 1, placedBy: row.placed_by,
+  tags: row.tags === null ? [] : row.tags.split("\n"), cover: row.cover, openReminders: row.open_reminders, nextPlan: row.next_plan === null ? null : toPlan(row.next_plan), isExample: row.is_example === 1, placedBy: row.placed_by,
 });
 
 export const listNotes = (filter: NoteFilter = {}): Note[] => {
@@ -70,8 +79,8 @@ export const latestTitles = (folderId: string | null): string[] =>
   all<{ title: string; body: string }>("SELECT title, substr(body, 1, 80) AS body FROM notes WHERE deleted_at IS NULL AND folder_id IS ? ORDER BY created_at DESC LIMIT 2", folderId)
     .map(({ title, body }) => title.trim() || body.replace(/^\s*(?:- \[[ x]\]|#+|-)\s*/i, "").split("\n")[0]?.trim() || "").filter((title) => title !== "");
 /** What "Sort notes" would go through: outside folders, or where the simple rules have put it (see `isOpen` in services/tidy.ts). */
-export const countOpen = (): number =>
-  first<{ n: number }>("SELECT count(*) AS n FROM notes WHERE deleted_at IS NULL AND sort_state <> 'sorting' AND placed_by IS NOT 'person' AND (folder_id IS NULL OR placed_by IS NOT 'model') AND (trim(title) <> '' OR trim(body) <> '')")?.n ?? 0;
+export const countOpen = (since = 0): number =>
+  first<{ n: number }>("SELECT count(*) AS n FROM notes WHERE deleted_at IS NULL AND sort_state <> 'sorting' AND placed_by IS NOT 'person' AND (folder_id IS NULL OR placed_by IS NOT 'model') AND (trim(title) <> '' OR trim(body) <> '') AND created_at >= ?", since)?.n ?? 0;
 export const countTrash = (): number => first<{ n: number }>("SELECT count(*) AS n FROM notes WHERE deleted_at IS NOT NULL")?.n ?? 0;
 export const listTags = (): { tag: string; count: number }[] =>
   all("SELECT t.tag, count(*) AS count FROM note_tags t JOIN notes n ON n.id = t.note_id WHERE n.deleted_at IS NULL GROUP BY t.tag ORDER BY count DESC, t.tag");
@@ -131,8 +140,12 @@ export const swapBody = (id: string, was: string, now: string): boolean =>
   write(() => {
     if (getNote(id)?.body !== was) return false;
     updateNote(id, { body: now });
+    kvSet(replacedKey(id), was);
     return true;
   });
+const replacedKey = (id: string): string => `replaced:${id}`;
+/** What the last such change has taken the place of. WHY on the disk: "Undo" lives as long as the app is open, and a summary leaves nothing of a long note. */
+export const replacedBody = (id: string): string | null => kvGet(replacedKey(id));
 
 /** An example that the person has worked on is theirs from then on. */
 export const makeOwn = (id: string): void => { run("UPDATE notes SET is_example = 0 WHERE id = ?", id); };
@@ -166,6 +179,9 @@ export const purgeNotes = (ids: string[]): string[] =>
     run("DELETE FROM notes_fts WHERE note_id = ?", id);
     run("DELETE FROM reminders WHERE note_id = ? AND done_at IS NULL", id);
     run("DELETE FROM notes WHERE id = ?", id);
+    // Words of the note are kept in these places too.
+    kvDelete(replacedKey(id));
+    queue("offers").drop(id);
     return files.map((row) => row.file);
   }));
 export const expiredTrash = (before: number): string[] => all<{ id: string }>("SELECT id FROM notes WHERE deleted_at < ?", before).map((row) => row.id);

@@ -15,7 +15,7 @@ import { nameIn } from "@/i18n/langs";
 import { findDates } from "@/lib/length";
 import { captureRecording, type Picture } from "@/services/capture";
 import { deleteDraft, listDrafts } from "@/services/files";
-import { downloadSpeechPack, isPackLanguage, SPEECH_PACK_BYTES, useSpeechPack } from "@/services/phone-speech";
+import { canPhoneHear, downloadSpeechPack, isPackLanguage, SPEECH_PACK_BYTES, useSpeechPack } from "@/services/phone-speech";
 import { cheer, tap } from "@/services/plans";
 import { mustAskAboutApple } from "@/services/speech";
 import { useProgress } from "@/services/progress";
@@ -134,7 +134,7 @@ const Recording = ({ locale, begun }: { locale: string; begun: Begun }) => {
         (index) => (index === SPEECH_LANGUAGES.length ? router.push("/settings/speech") : pick(SPEECH_LANGUAGES[index]?.id)));
     } else Alert.alert(t("speechLanguage"), undefined, SPEECH_LANGUAGES.slice(0, 2).map((item) => ({ text: item.name, onPress: () => pick(item.id) })));
   };
-  const status = engine === "demo" ? (filming ? null : t("demoSpeech")) : live ? null : t(problem !== null ? "speechUnavailable" : pack.at === "downloading" ? "textAfterPack" : "textAfterSaving");
+  const status = engine === "demo" ? (filming ? null : t("demoSpeech")) : live || (engine === "phone" && canPhoneHear(locale)) ? null : t(problem !== null ? "speechUnavailable" : pack.at === "downloading" ? "textAfterPack" : "textAfterSaving");
   if (isStuck) return <Screen />;
   return (
     <Screen style={{ paddingBottom: Math.max(insets.bottom, 16) }}>

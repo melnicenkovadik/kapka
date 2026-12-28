@@ -72,6 +72,8 @@ export const useStore = (onBought: (id: ProductId) => void) => {
     /** Nothing can be tapped while the store works or somebody else has to agree. */
     isOff: busy !== null || problem === "waitsApproval",
     mayTry: plans.proTrialAt === null && !plans.pro && plans.period === null && priceOf("trial") !== null,
+    /** For the price of the subscription one can have it forever: then only that is offered. Nobody should pick by mistake what is charged again. */
+    isSale: priceOf("period") !== null && priceOf("period") === priceOf("lifetime"),
     priceOf, buy, restore, retry: () => { setAway(false); void load(); },
   };
 };

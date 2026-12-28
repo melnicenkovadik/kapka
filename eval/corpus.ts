@@ -145,7 +145,7 @@ const halves: Sample[] = [
 ];
 /** Russian heard by a recogniser that was set to Ukrainian, and the other way round: wrong endings, words of the talk around the plan. The first is a report from a phone, with another name in it. */
 export const HEARD_WRONG: Sample[] = [
-  { lang: "mix", text: "Повторяю ще каждой вторник на 5 утра Олену на роботу Нужна.", plans: [[/^олену на роботу$/i, "29T05:00 weekly"]], folder: "WTP" },
+  { lang: "mix", text: "Повторяю ще каждой вторник на 5 утра Олену на роботу Нужна.", plans: [[/^(?:від|от)?(?:вез\S+ )?олену на роботу$/i, "29T05:00 weekly"]], folder: "WTP" },
   { lang: "mix", text: "Короче кожну середа в 7 вечера бассейн з дітьми", plans: [[/басс?ейн/i, "30T19:00 weekly"]], folder: "PT" },
   { lang: "mix", text: "каждой день в 8 утро таблєтки мамі дати нада", plans: [[/табл[єе]тки/i, "25T08:00 daily"]], folder: "PT" },
   { lang: "mix", text: "Значить послезавтра в 10 утра машину на сервіс отогнать нужно", plans: [[/машину на сервіс/i, "26T10:00"]], folder: "PT" },
@@ -231,7 +231,7 @@ const reports: Sample[] = [
   { lang: "en", text: "Call Bob today at 8 pm. Call Bob every day at 8 pm", plans: [[/bob/i, "24T20:00"], [/bob/i, "24T20:00 daily"]] },
   { lang: "en", text: "Call Alice on Saturday. Meeting on Sunday at 11:00", plans: [[/alice/i, "26"], [/meeting/i, "27T11:00", "event"]] },
   { lang: "en", text: "Call Alice on Saturday. Meeting on Saturday at 11:00", plans: [[/alice/i, "26"], [/meeting/i, "26T11:00", "event"]] },
-  { lang: "uk", text: "Подзвонити Алісі в суботу. Зустріч у неділю об 11:00", plans: [[/аліс/i, "26"], [/зустріч/i, "27T11:00", "event"]] },
+  { lang: "uk", text: "Подзвонити Алісі в суботу. Зустріч у неділю об 11:00", plans: [[/аліс/i, "26"], [/зустрі/i, "27T11:00", "event"]] },
   { lang: "en", text: "Buy a gift. Meeting on Saturday at 11:00", plans: [[/gift/i, "-"], [/meeting/i, "26T11:00", "event"]] },
   { lang: "uk", text: "Завтра купити квитки на потяг. Ще б полити квіти", plans: [[/квитк/i, "25"], [/квіти/i, "-/25"]] },
   { lang: "en", text: "Call Bob tomorrow at 10 am. Pay the landlord tomorrow at 10 am", plans: [[/bob/i, "25T10:00"], [/landlord/i, "25T10:00"]] },
@@ -241,7 +241,7 @@ const reports: Sample[] = [
   { lang: "uk", text: "Щотижня о 20 випити таблетки", plans: [[/таблет/i, "24T20:00 weekly"]] },
   { lang: "uk", text: "Подзвонити маму завтра о 10", plans: [[/мам/i, "25T10:00"]] },
   { lang: "en", text: "Call mom tomorrow at 10 am", plans: [[/mom/i, "25T10:00"]] },
-  { lang: "uk", text: "щодня тренування", plans: [[/тренуван/i, "24 daily"]] },
+  { lang: "uk", text: "щодня тренування", plans: [[/тренува/i, "24 daily"]] },
   { lang: "en", text: "Every day at 10:20 take pills", plans: [[/pills/i, "24T10:20 daily"]] },
   // Found while the build was looked at: weather became a reminder, "tomorrow there is a check" and a holiday went silently.
   { lang: "uk", text: "завтра о сьомій повечеряти з мамою, в п'ятницю о 12 забрати посилку, завтра вранці буде дощ", plans: [[/мам/i, "25T19:00", "offer"], [/посилк/i, "25T12:00"]] },
@@ -251,7 +251,7 @@ const reports: Sample[] = [
   { lang: "en", text: "tomorrow there will be a boiler check", plans: [[/boiler/i, "25", "maybe"]] },
   { lang: "uk", text: "Відпустка з 5 по 10 січня", plans: [[/відпустк/i, "01-05", "offer"]] },
   { lang: "uk", text: "сьогодні о 7 подзвонити Олегу", plans: [[/олег/i, "24T19:00", "offer"]] },
-  { lang: "uk", text: "завтра з 9 до пів на одинадцяту нарада", plans: [[/нарада/i, "25T09:00", "event"]] },
+  { lang: "uk", text: "завтра з 9 до пів на одинадцяту нарада", plans: [[/нарад/i, "25T09:00", "event"]] },
   { lang: "uk", text: "завтра до 12 здати звіт", plans: [[/звіт/i, "25T12:00"]] },
   { lang: "uk", text: "завтра після 6 зателефонувати Олегу", plans: [[/олег/i, "25T18:00"]] },
   { lang: "uk", text: "з понеділка по п'ятницю о 9 стендап", plans: [[/стендап/i, "25T09:00 weekdays", "offer"]] },

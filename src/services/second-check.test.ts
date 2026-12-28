@@ -16,6 +16,7 @@ describe("the second check", () => {
 
   it("R1: every plan of one moment is made: by a model, by ticking an offer, from Ask", async () => {
     thinks([day("Купити квитки на потяг", 25), day("Полити квіти", 25)]);
+    if (world.model !== null) world.model = { ...world.model, engine: "local/test" };
     const flowers = await sorted("Завтра купити квитки на потяг. Ще б полити квіти");
     expect(plans(flowers).map(([title]) => title)).toEqual(["Купити квитки на потяг"]);
     // The rules took "it would be good to water" for no promise, so only the person makes it a plan.

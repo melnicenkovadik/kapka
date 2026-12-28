@@ -44,6 +44,9 @@ const isFree = (action: EditAction): action is Free => action === "checklist" ||
 const MAX_TEXT = 20_000;
 const TITLES = "Suggest three different titles for the note: each specific, up to 60 characters, in the note's language, no trailing period. One title per line, nothing else.";
 
+/** Lines of the old text under the new one: it is gone from the note, and "Undo" brings all of it back. */
+const OLD = 3;
+
 type Answer = { engine: string } & ({ kind: "text"; done: Done } | { kind: "tasks"; items: Offer[] } | { kind: "titles"; titles: string[]; before: string });
 type Step = { at: "actions" } | { at: "tone" } | { at: "translate" } | { at: "waiting"; ask: EditAsk } | { at: "result"; ask: EditAsk; answer: Answer } | { at: "error"; ask: EditAsk; problem: AiProblem };
 const isNothing = (answer: Answer): boolean => (answer.kind === "tasks" ? answer.items.length === 0 : answer.kind === "titles" ? answer.titles.length === 0 : answer.done.was === answer.done.became);
@@ -52,11 +55,11 @@ const nextName = (settings: Settings, hasPro?: boolean): string => { const raw =
 const found = async (note: Note, text: string, action: "extract" | "title", signal: AbortSignal): Promise<Answer> => {
   if (action === "extract") return { kind: "tasks", ...(await findPlans(note, text, signal)) };
   const model = await activeModel();
-  const engine = model?.engine ?? "heuristic";
   const locale = speechLocale();
   const now = new Date();
   const input = { text, locale, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, source: note.source, folders: [] };
-  return { engine, kind: "titles", before: note.title, titles: model === null ? titlesFrom({ ...input, now }) : parseTitles(await model.edit({ text, action: "custom", instruction: TITLES, locale, about: aboutLine() }, { signal })) };
+  const titles = model === null ? titlesFrom({ ...input, now }) : parseTitles(await model.edit({ text, action: "custom", instruction: TITLES, locale, about: aboutLine() }, { signal }));
+  return { engine: model?.engine ?? "heuristic", kind: "titles", before: note.title, titles };
 };
 
 export default function AskScreen() {
@@ -215,7 +218,7 @@ const Sheet = ({ note, selection, startWith }: { note: Note; selection: Range | 
     const { ask, answer } = step;
     const nothing = isNothing(answer);
     const chosen = answer.kind === "tasks" ? answer.items.filter((_, index) => !off.includes(index)) : [];
-    const high = nothing ? 260 : 260 + (answer.kind === "text" ? 60 + textHeight(answer.done.was) + textHeight(answer.done.became) : 64 * (answer.kind === "tasks" ? answer.items.length : answer.titles.length));
+    const high = nothing ? 260 : 260 + (answer.kind === "text" ? 122 + Math.min(OLD * 24 + 30, textHeight(answer.done.was)) + textHeight(answer.done.became) : 64 * (answer.kind === "tasks" ? answer.items.length : answer.titles.length));
     const card = { gap: 4, padding: 14, borderRadius: r.md };
     return (
       <Frame high={high}>
@@ -224,14 +227,15 @@ const Sheet = ({ note, selection, startWith }: { note: Note; selection: Range | 
           {nothing ? <Txt color="textMuted">{t(answer.kind === "text" ? "sameText" : "noTasksFound")}</Txt> : null}
           {answer.kind === "text" && !nothing ? (
             <>
-              <View style={[card, { backgroundColor: fill }]}><Txt v="label" weight="600" color="textMuted">{t("before")}</Txt><Txt color="textMuted">{toEditor(answer.done.was)}</Txt></View>
-              <View ref={after} accessible style={[card, { backgroundColor: c.accentSoft }]}><Txt v="label" weight="600">{t("after")}</Txt><Txt selectable>{toEditor(answer.done.became)}</Txt></View>
+              <View ref={after} accessible style={[card, { backgroundColor: c.accentSoft }]}><Txt v="label" weight="600">{t("noteChanged")}</Txt><Txt selectable>{toEditor(answer.done.became)}</Txt></View>
+              <View style={[card, { backgroundColor: fill }]}><Txt v="label" weight="600" color="textMuted">{t("before")}</Txt><Txt color="textMuted" numberOfLines={OLD}>{toEditor(answer.done.was)}</Txt></View>
             </>
           ) : null}
           {answer.kind === "tasks" ? answer.items.map((item, index) => <Pick key={index} title={item.title} sub={item.dueAt === null ? t("noDate") : [dayTime(item.dueAt, item.allDay), ...(item.repeat === null ? [] : [t(`repeat_${item.repeat}`)])].join(", ")} isOn={!off.includes(index)} onPress={() => flip(index)} />) : null}
           {answer.kind === "titles" ? <View style={{ marginHorizontal: -16 }}><Options value={note.title} onChange={(name) => updateNote(note.id, { title: name })} options={answer.titles.map((name) => ({ value: name, title: name }))} /></View> : null}
         </ScrollView>
         <View style={{ paddingHorizontal: 20, paddingBottom: Math.max(insets.bottom, 12), gap: 8 }}>
+          {nothing || answer.kind === "tasks" ? null : <Button title={t("ready")} onPress={() => router.back()} />}
           {chosen.length === 0 ? null : <Button title={t("add")} onPress={() => addTasks(chosen)} />}
           {nothing || answer.kind === "tasks" ? <Button kind="ghost" title={t("back")} onPress={() => setStep({ at: "actions" })} /> : (
             <View style={{ flexDirection: "row", gap: 8 }}>

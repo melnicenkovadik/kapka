@@ -9,6 +9,7 @@ import { useStore } from "@/features/use-store";
 import { useI18n, type PlainKey } from "@/i18n";
 import { DAY } from "@/lib/dates";
 import { hasPeriod, PERIOD_MONTHS, proTrialEnd, TRIAL_DAYS, type ProductId } from "@/lib/plans";
+import { useCanAskAll } from "@/services/ask-all";
 import { isPro } from "@/services/entitlement";
 import { hasPhoneModels } from "@/services/phone-fit";
 import { tidyModel } from "@/services/phone-models";
@@ -18,7 +19,7 @@ import { Button, Screen, TopBar, useFill } from "@/ui/kit";
 import { Icon, Txt, type IconName } from "@/ui/text";
 import { showProblem } from "@/ui/toast";
 
-const BENEFITS: [IconName, PlainKey][] = [["calendar", "proPlans"], ["comb", "proText"], ["drop", "proAsk"], ["broom", "proTidy"]];
+const BENEFITS: [IconName, PlainKey][] = [["calendar", "proPlans"], ["comb", "proText"], ["drop", "proAsk"], ["search", "proFind"], ["broom", "proTidy"]];
 /** Nobody pays for what this phone will never do. */
 const SHOWN = BENEFITS.filter(([, key]) => key !== "proTidy" || tidyModel !== null);
 /** The test store has no App Store page to cancel on. */
@@ -46,7 +47,8 @@ function Paywall() {
   const leave = () => (router.canGoBack() ? router.back() : router.replace("/"));
   // The lock sheet that led here has nothing to say any more.
   const done = () => (from === "lock" ? closeAndRun(2) : leave());
-  const { plans, isAway, busy, isOff, problem, mayTry, priceOf, buy, restore, retry } = useStore((id) => { if (id !== "lifetime" || !willRenew) done(); });
+  const { plans, isAway, busy, isOff, problem, mayTry, isSale, priceOf, buy, restore, retry } = useStore((id) => { if (id !== "lifetime" || !willRenew) done(); });
+  const canFind = useCanAskAll();
   const period = hasPeriod(plans, now) ? plans.period : null;
   const willRenew = period?.willRenew === true;
   const trialEnd = proTrialEnd(plans, now);
@@ -55,7 +57,7 @@ function Paywall() {
   const line = period === null ? null : plans.pro ? (willRenew ? t("cancelOr", { price: monthly ?? "", date: dayMonth(period.endsAt) }) : null)
     : willRenew ? t("willRenew", { price: monthly ?? "", date: longDate(period.endsAt) }) : t("worksTill", { date: longDate(period.endsAt) });
   const isAlarm = plans.pro && line !== null;
-  const small = plans.pro || willRenew || monthly === null ? null : mayTry ? `${t("trialEndsItself", { n: TRIAL_DAYS })} ${t("renewsUntil", { price: monthly })}` : t("renewsEvery", { price: monthly, n: PERIOD_MONTHS });
+  const small = plans.pro || willRenew || monthly === null ? null : mayTry ? `${t("trialEndsItself", { n: TRIAL_DAYS })}${isSale ? "" : ` ${t("renewsUntil", { price: monthly })}`}` : isSale ? null : t("renewsEvery", { price: monthly, n: PERIOD_MONTHS });
   const tile = (id: ProductId, isSolid: boolean) => <Price key={id} price={id === "period" ? monthly : forever} term={id === "period" ? t("forMonths", { n: PERIOD_MONTHS }) : t("forGood")} isSolid={isSolid} isBusy={busy === id} disabled={isOff} onPress={() => void buy(id)} />;
   return (
     <Screen>
@@ -68,7 +70,7 @@ function Paywall() {
           </View>
         )}
         <View style={{ gap: 14, paddingTop: 4 }}>
-          {SHOWN.map(([icon, key]) => <View key={key} style={{ flexDirection: "row", alignItems: "center", gap: 14 }}><Icon name={icon} color="accent" /><Txt weight="500" style={{ flex: 1, fontSize: 18, lineHeight: 24 }}>{t(key)}</Txt></View>)}
+          {SHOWN.filter(([, key]) => key !== "proFind" || canFind).map(([icon, key]) => <View key={key} style={{ flexDirection: "row", alignItems: "center", gap: 14 }}><Icon name={icon} color="accent" /><Txt weight="500" style={{ flex: 1, fontSize: 18, lineHeight: 24 }}>{t(key)}</Txt></View>)}
         </View>
       </ScrollView>
       <View style={{ paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 12), gap: 8 }}>
@@ -78,7 +80,7 @@ function Paywall() {
         ) : (
           <>
             {mayTry ? <Button title={t("freeDays", { n: TRIAL_DAYS })} busy={busy === "trial"} disabled={isOff} onPress={() => void buy("trial")} /> : null}
-            <View style={{ flexDirection: "row", gap: 8 }}>{willRenew ? tile("lifetime", true) : [tile("period", false), tile("lifetime", !mayTry && monthly !== null)]}</View>
+            <View style={{ flexDirection: "row", gap: 8 }}>{willRenew || isSale ? tile("lifetime", !mayTry) : [tile("period", false), tile("lifetime", !mayTry && monthly !== null)]}</View>
             {willRenew ? <Button kind="ghost" title={t("managePlan")} onPress={manage} /> : null}
           </>
         )}

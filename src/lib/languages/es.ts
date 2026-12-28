@@ -18,7 +18,7 @@ export const es: Words = {
   parts: [["de la mañana|de la madrugada|por la mañana", "morning"], ["de la tarde|por la tarde|del mediod[íi]a", "afternoon"], ["de la noche|por la noche", "night"]],
   partOf: [["(?:la |por la )?noche del", "evening"], ["(?:la |por la )?mañana del", "morning"], ["(?:la |por la )?tarde del", "afternoon"]],
   after: "después de las|despues de las|después de la(?=\\s+una)|a partir de las|pasadas las",
-  at: "a las|a la(?=\\s+una)|sobre las|sobre la(?=\\s+una)|hacia las|desde las|a eso de las|a(?= (?:mediod|medianoche))|al(?= mediod)|para las(?=\\s+{CLOCK}\\s*(?:$|[,.;!?]|{DONE}))",
+  at: "a las|a la(?=\\s+una)|sobre las|sobre la(?=\\s+una)|hacia las|desde las|a eso de las|a(?= (?:mediod|medianoche))|al(?= mediod)|(?:para |(?<!de ))las(?=\\s*\\d{1,2}:\\d{2})|para las(?=\\s+{CLOCK}\\s*(?:$|[,.;!?]|{DONE}))",
   by: "antes de las|antes del|antes de|para el|para(?= {WD})|a más tardar el", until: "hasta las|hasta la(?=\\s+una)|hasta el|hasta", from: "desde las|desde la(?=\\s+una)|desde el|desde|de las|de la(?=\\s+una)|del|de", to: "a las|a la(?=\\s+una)|hasta las|hasta el|hasta|al|a", and: "y|e",
   on: "el d[íi]a|d[íi]a|el|del|de|al|la", of: "de|del", theDay: "el d[íi]a|d[íi]a|el|del d[íi]a",
   counted: "\\p{L}{3,}as|personas|mujeres|clientes",

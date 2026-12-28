@@ -42,27 +42,26 @@ const PAPER = "#E6EFDF";
 
 /**
  * What leaves the phone, the same as the App Privacy answers in App Store Connect: see qa/PRIVACY.md.
- * WHY note text without the bridge: a person's own key takes it to OpenAI.
+ * The bridge adds no kind of data: the note text is here because of a person's own key, and its number changes with every start of the app.
  */
 const collected = (type: string, purposes: ("AppFunctionality" | "Analytics")[], isLinked: boolean) => ({
   NSPrivacyCollectedDataType: `NSPrivacyCollectedDataType${type}`, NSPrivacyCollectedDataTypeLinked: isLinked, NSPrivacyCollectedDataTypeTracking: false,
   NSPrivacyCollectedDataTypePurposes: purposes.map((purpose) => `NSPrivacyCollectedDataTypePurpose${purpose}`),
 });
-const HAS_BRIDGE = (process.env.EXPO_PUBLIC_BRIDGE_URL ?? "") !== "";
 
 const LANGUAGES = ["en", "uk", "ru", "it", "es", "fr", "de"];
 const config: ExpoConfig = {
   name: "Kapka",
   slug: "kapka",
   scheme: "kapka",
-  version: "1.1.0",
+  version: "1.1.2",
   orientation: "portrait",
   userInterfaceStyle: "automatic",
   icon: "./assets/icons/ink.png",
   locales: { en: { ios: { ...purpose.en, "Localizable.strings": { recordInKapka: "Record in Kapka" } } }, uk: { ios: { ...purpose.uk, "Localizable.strings": { recordInKapka: "Записати в Kapka" } } }, ru: asked(ru.ios), it: asked(it.ios), es: asked(es.ios), fr: asked(fr.ios), de: asked(de.ios) },
   ios: {
     bundleIdentifier: BUNDLE_ID,
-    buildNumber: "10",
+    buildNumber: "21",
     appleTeamId: "TJJ9XN7P7R",
     supportsTablet: false,
     config: { usesNonExemptEncryption: false },
@@ -74,7 +73,6 @@ const config: ExpoConfig = {
         collected("PurchaseHistory", ["AppFunctionality", "Analytics"], false),
         collected("CoarseLocation", ["Analytics"], false),
         collected("OtherUserContent", ["AppFunctionality"], true),
-        ...(HAS_BRIDGE ? [collected("DeviceID", ["AppFunctionality"], true)] : []),
       ],
     },
     infoPlist: {

@@ -1,6 +1,8 @@
 import { router } from "expo-router";
 import { Pressable, View } from "react-native";
+import { useLive } from "@/db/client";
 import { noteChanges } from "@/db/mirror";
+import { countLoose } from "@/db/notes";
 import { problemFix, problemText } from "@/features/ai-problem";
 import { useI18n } from "@/i18n";
 import { forgetLastTidy, isAllInPlace, startTidy, stopTidy, undoTidy, useLastTidy, useTidy } from "@/services/tidy";
@@ -15,6 +17,7 @@ export const TidyBanner = () => {
   const { c, r } = useTheme();
   const tidy = useTidy();
   const last = useLastTidy();
+  const loose = useLive(countLoose);
   const box = { marginHorizontal: 16, marginBottom: 10, paddingVertical: 10, paddingHorizontal: 14, gap: 8, borderRadius: r.lg, backgroundColor: c.accentSoft };
   if (tidy !== null) return (
     <View style={[box, { flexDirection: "row", alignItems: "center", gap: 12 }]}>
@@ -29,15 +32,17 @@ export const TidyBanner = () => {
   const { count, missed, problem, isStopped, batchId } = last;
   const hasList = last.isAsked !== true || (batchId !== null && noteChanges(batchId).length > 0);
   const isGood = count > 0 || isAllInPlace(last);
+  // Looked at, and no folder fits: that is not "everything in its place".
+  const isLeft = count === 0 && isGood && loose > 0;
   const why = problem === null ? undefined : problemText(problem, t);
-  const title = count > 0 ? t("notesChanged", { n: count }) : isStopped ? t("nothingYet") : isGood ? t("allInPlace") : problem !== null ? t("tidyFailed") : t("notSorted", { n: missed });
-  const text = isStopped ? t("tidyStopped", { done: last.done, n: last.total }) : count > 0 && missed > 0 ? [t("notSorted", { n: missed }), why].filter((part) => part !== undefined).join(". ") : isGood ? (count > 0 ? undefined : t("reviewed", { n: last.seen })) : why;
+  const title = count > 0 ? t("notesChanged", { n: count }) : isStopped || isLeft ? t("nothingYet") : isGood ? t("allInPlace") : problem !== null ? t("tidyFailed") : t("notSorted", { n: missed });
+  const text = isStopped ? t("tidyStopped", { done: last.done, n: last.total }) : count > 0 && missed > 0 ? [t("notSorted", { n: missed }), why].filter((part) => part !== undefined).join(". ") : isGood ? (count > 0 ? undefined : [t("reviewed", { n: last.seen }), ...(isLeft ? [`${t("noFolder")}: ${loose}`] : [])].join(". ")) : why;
   const fix = problem === null ? null : problemFix(problem);
   const undo = () => { toast(t(undoTidy(last).left > 0 ? "undonePart" : "tidyUndone")); };
   return (
     <View style={[box, { paddingRight: 4 }]}>
       <View style={{ flexDirection: "row", alignItems: "center" }}>
-        <Pressable onPress={() => router.push("/tidy")} disabled={!isGood || last.isAsked === true} accessibilityRole={isGood && last.isAsked !== true ? "button" : undefined} style={{ flex: 1, minHeight: 44, justifyContent: "center", gap: 2 }}>
+        <Pressable onPress={() => router.push("/tidy")} disabled={!isGood || isLeft || last.isAsked === true} accessibilityRole={isGood && !isLeft && last.isAsked !== true ? "button" : undefined} style={{ flex: 1, minHeight: 44, justifyContent: "center", gap: 2 }}>
           <Txt weight="600">{title}</Txt>
           {text === undefined ? null : <Txt v="caption">{text}</Txt>}
         </Pressable>

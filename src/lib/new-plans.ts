@@ -4,7 +4,7 @@ import { comesByItself, detectLanguage, hasTalk, planTitle, startsWithVerb, type
 import { foreignOf } from "./languages/gloss";
 import type { Foreign } from "./languages/words";
 import { findDates } from "./length";
-import { type DateSpan, parseDate, readingOf, saidDates, saidParts, type SaidDates } from "./parse-date";
+import { type DateSpan, dateSpans, parseDate, readingOf, saidDates, saidParts, type SaidDates } from "./parse-date";
 import type { Repeat } from "./types";
 import { doubtHours, unsureHours, withoutMarks } from "./unsure-hours";
 
@@ -230,6 +230,8 @@ export const mergePlans = (model: (StructureItem & { quote?: string })[], rules:
     .filter((item) => { const free = kept.find(({ rule, own }) => own === null && (rule.title.toLowerCase() === item.title.toLowerCase() || (rule.repeat !== null && rule.repeat === item.repeat && isAlike(rule.title, item.title, language)))); if (free !== undefined) free.own = item; return free === undefined; })
     // One sentence names two days, and the person is asked about it once: the other day of it is not a second plan.
     .filter((item) => !rules.some((rule) => rule.isDoubtful === true && rule.quote !== undefined && time(rule) !== time(item) && isAlike(rule.title, item.title, language) && said.sentences.some(({ text, readings }) => plain(rule.quote ?? "") === plain(text) && [true, false].every((allDay) => (allDay ? [rule, item] : item.allDay ? [] : [item]).every((one) => readings.includes(readingOf(time(one) ?? 0, allDay)))))))
+    // "In the evening, about seven, dial mom" as "Call mom" at seven in the morning: the other half of the same day, and the rules have heard which one it is.
+    .filter((item) => !rules.some((rule) => rule.isDoubtful !== true && !rule.allDay && !item.allDay && rule.dueAt?.slice(0, 10) === item.dueAt?.slice(0, 10) && Math.abs((time(rule) ?? 0) - (time(item) ?? 0)) === 12 * 60 && shareWord(rule.title, item.title, language)))
     // The rules may have glued two plans together, so one plan of theirs can answer for several of the model.
     .filter((item) => !rules.some((rule) => canBeOne(rule, item) && (isInside(item.title, rule.title) || (rule.dueAt !== null && time(rule) === time(item) && shareWord(rule.title, item.title, language)) || (item.quote !== undefined && isInside(item.quote, rule.title)))));
   const isWeather = (text: string): boolean => comesByItself(parseDate(text, now, language).rest, language);
@@ -267,43 +269,106 @@ export const mergePlans = (model: (StructureItem & { quote?: string })[], rules:
   return [...filled, ...added].sort((a, b) => (time(a) ?? Infinity) - (time(b) ?? Infinity));
 };
 
+/**
+ * The model leads: it has read the whole note, so its plans, their names and their dates are the answer, and the rules stand under it.
+ * WHY: people do not dictate in clean sentences. "Tomorrow the parcel, it is there until Wednesday, and call mom at seven, probably" became four plans of the rules
+ * ("Probably", "It is there"), and a model that had read it right could take none of them away (talk.test.ts).
+ * The rules still check every date (one that the text cannot mean is a question), give what the model left empty, and keep a certain plan that it has missed.
+ * Only for a model on a server. One in the phone misses more, there the rules lead: `mergePlans`.
+ */
+export const mergeLed = (model: (StructureItem & { quote?: string })[], rules: StructureItem[], said: SaidDates, now: Date): StructureItem[] => {
+  const { language } = said;
+  const time = ({ dueAt }: StructureItem): number | null => (dueAt === null ? null : Math.floor(Date.parse(dueAt) / 60_000));
+  const day = ({ dueAt }: StructureItem): string | undefined => dueAt?.slice(0, 10);
+  const moments = new Set([...said.moments].map((at) => Math.floor(at / 60_000)));
+  const isLead = (item: StructureItem): boolean => rules.some((rule) => rule.lead !== undefined && item.dueAt !== null && (time(rule) ?? 0) - rule.lead === time(item));
+  const own = model.filter((item) => !isLead(item)).map((item) => ({ ...item, title: planTitle(item.title) }));
+  const isNamed = (rule: StructureItem, item: StructureItem & { quote?: string }): boolean =>
+    isAlike(rule.title, item.title, language) || isInside(item.title, rule.title) || isInside(rule.title, `${item.title} ${item.quote ?? ""}`) || (item.quote !== undefined && isInside(item.quote, rule.title));
+  const isThen = (rule: StructureItem, item: StructureItem): boolean => rule.dueAt !== null && time(rule) === time(item) && rule.allDay === item.allDay;
+  const isHalf = (rule: StructureItem, item: StructureItem): boolean => !rule.allDay && !item.allDay && Math.abs((time(rule) ?? 0) - (time(item) ?? 0)) === 12 * 60;
+  const isSamePart = (a: StructureItem, b: StructureItem): boolean => isThen(a, b) && a.repeat === b.repeat;
+  /** "Every day at ten", from today or from tomorrow. */
+  const isRepeated = (rule: StructureItem, item: StructureItem): boolean => rule.repeat === item.repeat && !rule.allDay && !item.allDay && rule.dueAt?.slice(11, 16) === item.dueAt?.slice(11, 16);
+  /** "Write to him" and "Write to Sasha" on one day: the verb is enough when the day agrees. */
+  const isSameDeed = (rule: StructureItem, item: StructureItem): boolean => {
+    const [a, b] = [words(rule.title)[0], words(item.title)[0]];
+    return day(rule) !== undefined && day(rule) === day(item) && a !== undefined && b !== undefined && isOneWord(a, b) && startsWithVerb(rule.title, language) && !own.some((other) => other !== item && isNamed(rule, other));
+  };
+  const heard = said.sentences.flatMap(({ text }) => words(text));
+  const isVerbSaid = ({ title }: StructureItem): boolean => { const verb = words(title).at(language === "de" ? -1 : 0); return verb !== undefined && heard.some((word) => isOneWord(word, verb)); };
+  const ruleOf = new Map<StructureItem, StructureItem>();
+  const items = own.map((item): StructureItem => {
+    const [named, then] = [rules.filter((rule) => isNamed(rule, item)), rules.filter((rule) => isThen(rule, item))];
+    const rule = named.find((one) => isSamePart(one, item)) ?? named.find((one) => then.includes(one)) ?? rules.find((one) => isSameDeed(one, item)) ?? named.find((one) => day(one) === day(item)) ?? (then.length === 1 && !own.some((other) => other !== item && then.some((one) => isNamed(one, other))) ? then[0] : undefined) ?? named[0]
+      // "A date" at seven in the morning is the dinner at seven of the rules.
+      ?? rules.find((one) => isHalf(one, item) && !own.some((other) => other !== item && isNamed(one, other)));
+    // "Cena alle otto": the rules hear eight in the morning, and a model knows when people dine.
+    const isSaid = item.dueAt === null || then.length > 0 || [0, 12 * 60, -12 * 60].some((half) => moments.has((time(item) ?? 0) + half));
+    // "Oleh says the gym is good": "sign up" was not said, so it is asked about. "Find the key and send it to me" was.
+    if (rule === undefined) return { ...item, ...(isSaid && (item.dueAt !== null || isVerbSaid(item)) ? {} : { isDoubtful: true }) };
+    ruleOf.set(item, rule);
+    // The rules have glued several plans of the model into one: its date says nothing about any of them.
+    // "Phone mom" for "dial mom … pick up the parcel": one common word and the hour of the rule on another day are enough.
+    const isGlued = own.some((other) => other !== item && (isNamed(rule, other) || (!rule.allDay && !other.allDay && day(rule) !== day(other) && rule.dueAt?.slice(11, 16) === other.dueAt?.slice(11, 16) && shareWord(rule.title, other.title, language))));
+    const isTaken = isGlued || ((item.allDay || !named.includes(rule)) && own.some((other) => other !== item && isThen(rule, other)));
+    // The same repeat with another beginning, "in the evening" at six or at seven, nine in the evening for "tomorrow at nine".
+    // "The son's pill at 8 pm, mine at 10" is this evening for a model and tomorrow morning for the rules: another day, so the model has a reason.
+    const isEvening = isHalf(rule, item) && !startsWithVerb(item.title, language) && (time(item) ?? 0) > (time(rule) ?? 0);
+    const isHeardBy = !isEvening && (isHalf(rule, item) || !moments.has(time(item) ?? 0)) && then.length === 0 && (day(rule) === day(item) || (!item.allDay && !rule.allDay && !isSaid) || (item.repeat !== null && item.repeat === rule.repeat)) && rule.isDoubtful !== true;
+    // "Call Alice tomorrow. A meeting on Saturday at 11": the hour of the neighbour is not hers.
+    const isNeighbours = rule.isDoubtful !== true && !item.allDay && !then.includes(rule) && own.some((other) => other !== item && isThen(other, item) && then.some((one) => isNamed(one, other)));
+    // "Dinner with mom at seven": the rules ask which seven, and a model that has picked the morning does not answer for the person.
+    const isOpen = isHalf(rule, item) && rule.isDoubtful === true && rule.isUnknown !== true;
+    const isFuller = isNeighbours || (isOpen && (time(rule) ?? 0) > (time(item) ?? 0)) || (rule.dueAt !== null && !isTaken && (item.dueAt === null || isHeardBy || (item.allDay && !rule.allDay && day(rule) === day(item)) || (item.repeat !== null && isRepeated(rule, item))));
+    const date = isFuller ? rule : item;
+    const isAgreed = time(date) === time(rule) && date.allDay === rule.allDay;
+    // Both are sure and they do not agree: nobody but the person knows.
+    const isDisputed = !isFuller && !isAgreed && !isGlued && !item.allDay && then.length === 0 && rule.dueAt !== null && item.dueAt !== null && rule.isDoubtful !== true && named.includes(rule) && !(rule.allDay && day(rule) === day(item));
+    const isAsked = isDisputed || isOpen || (isAgreed && rule.isDoubtful === true && rule.isUnknown !== true) || (!isFuller && !isSaid);
+    const { isDoubtful, isUnknown, ...sure } = isAgreed ? { ...rule, ...item } : item;
+    const title = isMixed(item.title) || (isInside(item.title, rule.title) && dateSpans(item.title, now).length > dateSpans(rule.title, now).length) ? rule.title : item.title;
+    // The plan of the rules is filled, see `fillPlan`. With another name or date it gives way to this one.
+    const isSame = title === rule.title && (rule.dueAt === null || (isAgreed && date.repeat === rule.repeat) || (rule.allDay && day(rule) === day(date)));
+    return {
+      ...sure, planId: isSame ? rule.planId : undefined, title, dueAt: date.dueAt, allDay: date.allDay, repeat: isFuller ? rule.repeat ?? item.repeat : item.repeat,
+      kind: date.dueAt === null ? "task" : [rule, item].some(({ kind }) => kind === "event") ? "event" : isFuller ? rule.kind : item.kind,
+      minutes: rule.minutes ?? item.minutes ?? null, ...(isAsked ? { isDoubtful: true } : {}),
+    };
+  });
+  const isUsed = (rule: StructureItem): boolean => [...ruleOf.values()].includes(rule);
+  /** "Today at eight" beside "every day at eight" are two plans, everything else that the model has in other words is one. */
+  // "Every Tuesday and Thursday": two plans with one name, and a model may give one.
+  const isThere = (rule: StructureItem): boolean =>
+    isUsed(rule) || (rule.repeat !== null && rule.isDoubtful !== true && rules.some((other) => other !== rule && isUsed(other) && other.title === rule.title && other.repeat === rule.repeat) ? items.some((item) => isThen(rule, item)) : (!rules.some((other) => isUsed(other) && isThen(other, rule) && other.repeat !== rule.repeat) && [...own, ...items].some((item) => isNamed(rule, item) || isThen(rule, item) || isHalf(rule, item))));
+  // What a model has missed: a certain plan with a date stays, an action is asked about. "Probably" and "it is there" are neither.
+  const missed = rules.filter((rule) => !isThere(rule) && ((rule.dueAt !== null && (rule.isDoubtful !== true || model.length === 0)) || (startsWithVerb(rule.title, language) && /\S\s+\S/.test(rule.title)))).map((rule) => (rule.dueAt === null ? { ...rule, isDoubtful: true } : rule));
+  return [...items, ...missed].sort((a, b) => (time(a) ?? Infinity) - (time(b) ?? Infinity));
+};
+
 /** Words and the moment they were said: "tomorrow" and "in five minutes" count from it, whenever the note is sorted. */
 export type Said = { text: string; at: number };
-export const mergeSaid = (model: StructureItem[], rules: StructureItem[], parts: readonly Said[], now: Date): StructureItem[] => {
+/** `leads`: see `mergeLed`. */
+export const mergeSaid = (model: StructureItem[], rules: StructureItem[], parts: readonly Said[], now: Date, leads = false): StructureItem[] => {
   // An hour that was taken back was never said, whoever reads it out.
   const said = parts.map(({ text, at }) => saidDates(settle(withoutMarks(text), new Date(at)).text, new Date(at)));
-  return doubtHours(mergePlans(model, rules, { moments: new Set(said.flatMap(({ moments }) => [...moments])), readings: said.flatMap(({ readings }) => readings), either: said.flatMap(({ either }) => either), sentences: said.flatMap(({ sentences }) => sentences), language: said.find((one) => one.language !== undefined)?.language }, now), parts.flatMap(({ text }) => unsureHours(text)));
+  const all: SaidDates = { moments: new Set(said.flatMap(({ moments }) => [...moments])), readings: said.flatMap(({ readings }) => readings), either: said.flatMap(({ either }) => either), sentences: said.flatMap(({ sentences }) => sentences), language: said.find((one) => one.language !== undefined)?.language };
+  return doubtHours(leads ? mergeLed(model, rules, all, now) : mergePlans(model, rules, all, now), parts.flatMap(({ text }) => unsureHours(text)));
 };
 /**
- * The plans of an answer, read from the text it has made: the rules read that text again, and what they found in the words as they were said is not used any more.
+ * The plans of an answer that has written the text anew: the person sees one text, and the rules read the plans from that one, not from the words as they were said.
  * WHY: a Russian speech written down by a Ukrainian recogniser is broken words. The person saw the clean text, and beside it plans read from the broken one.
- * A date that was certain before stays with its plan: full stops of the model cut "the day after tomorrow mom arrives, meet her at 18:40" in two, and the second half lost its day.
- * Null when such a date is not in the new text, or none of its plans can be told to be the same: then the words stay as they were said, with their plans. `parts`: the words, then the photos.
+ * Null when the clean text has lost a certain plan with a date (or no longer says that date) or "15 minutes before": then the words stay as they were said, with their plans. `parts`: the words, then the photos.
  */
 export const readShown = (model: StructureItem[], cleanText: string, parts: readonly Said[], read: (parts: Said[]) => StructureItem[]): StructureItem[] | null => {
   const [heard, ...photos] = parts;
   if (heard === undefined) return null;
+  const now = new Date(Math.max(...parts.map(({ at }) => at)));
+  const shown = [{ ...heard, text: withoutMarks(cleanText) }, ...photos];
   // A plan at an unsure hour is not to be lost either. It becomes a question at the end.
-  const first = { ...heard, text: withoutMarks(heard.text) };
-  const minute = (at: number): number => Math.floor(at / 60_000);
-  const moments = new Set([...saidDates(withoutMarks(cleanText), new Date(first.at)).moments].map(minute));
-  const shown = [{ ...first, text: cleanText }, ...photos];
-  const at = ({ dueAt }: StructureItem): number | null => (dueAt === null ? null : minute(Date.parse(dueAt)));
-  const known = [...read([first, ...photos]), ...model];
-  // Only the rules see it, and only in the words of the model: "ran 5 km in 28 minutes" was "twenty eight" when it was said. With a date it is a question, without one it is nothing.
-  const found = read(shown).flatMap((plan) => plan.isDoubtful === true || known.some((other) => (at(plan) !== null && at(plan) === at(other)) || shareWord(plan.title, other.title)) ? [plan] : plan.dueAt === null ? [] : [{ ...plan, isDoubtful: true }]);
-  const plans = mergeSaid(model, found, shown, new Date(Math.max(...shown.map(({ at }) => at))));
-  // Certain, or a question that the model answers in the same way.
-  const sure = read([first]).filter((one) => one.dueAt !== null && (one.isDoubtful !== true || model.some((item) => at(item) === at(one) && item.allDay === one.allDay)));
-  const isThere = (one: StructureItem) => (plan: StructureItem): boolean => at(plan) === at(one) && plan.repeat === one.repeat || (one.allDay && one.repeat === plan.repeat && plan.dueAt?.slice(0, 10) === one.dueAt?.slice(0, 10));
-  // "Remind me 15 minutes before" was taken for an order to the app and left out.
-  if (sure.some(({ lead }) => lead !== undefined && !plans.some((plan) => plan.lead === lead))) return null;
-  for (const one of sure.filter((other) => !plans.some(isThere(other)))) {
-    const free = plans.findIndex((plan) => shareWord(plan.title, one.title) && !sure.some((other) => isThere(other)(plan)));
-    const plan = plans[free];
-    if (plan === undefined || !moments.has(at(one) ?? 0)) { if (one.isDoubtful === true) continue; return null; }
-    const { isDoubtful, planId, ...rest } = plan;
-    plans[free] = { ...rest, kind: plan.kind === "event" ? "event" : one.kind, dueAt: one.dueAt, allDay: one.allDay, repeat: one.repeat, ...(one.isDoubtful === true && one.isUnknown !== true ? { isDoubtful: true } : {}) };
-  }
-  return doubtHours(plans, unsureHours(heard.text));
+  const first = [{ ...heard, text: withoutMarks(heard.text) }, ...photos];
+  const plans = mergeSaid(model, read(shown), shown, now, true);
+  const minute = ({ dueAt }: StructureItem): number | null => (dueAt === null ? null : Math.floor(Date.parse(dueAt) / 60_000));
+  const isLost = mergeSaid(model, read(first), first, now, true).some((one) => (one.dueAt !== null && one.isDoubtful !== true && !plans.some((plan) => plan.isDoubtful !== true && (minute(plan) === minute(one) || (one.allDay && plan.dueAt?.slice(0, 10) === one.dueAt?.slice(0, 10))))) || (one.lead !== undefined && !plans.some(({ lead }) => lead === one.lead)));
+  return isLost ? null : doubtHours(plans, unsureHours(heard.text));
 };

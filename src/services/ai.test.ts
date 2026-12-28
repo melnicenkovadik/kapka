@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 
 const GB = 1e9;
-const world = vi.hoisted(() => ({ fuse: null as string | null, free: 100e9, memory: 0, files: new Set<string>(), settings: { aiSource: "model", phoneModel: "gemma4-e2b" as string | null, keyVendor: "openai", keys: {} as Record<string, { consentAt: number | null }> }, isPro: true, isBridgeOpen: false, fetched: 0 }));
+const world = vi.hoisted(() => ({ fuse: null as string | null, free: 100e9, memory: 0, files: new Set<string>(), settings: { aiSource: "model", phoneModel: "gemma4-e2b" as string | null, keyVendor: "openai", keys: {} as Record<string, { consentAt: number | null }> }, isPro: true, isBridgeOpen: false, bridge: async (): Promise<string> => "bridge", fetched: 0 }));
 vi.mock("@modules/kapka-native", () => ({ kapkaNative: { get memoryBytes() { return world.memory; }, modelFetched: () => world.fetched, addListener: vi.fn() } }));
 vi.mock("expo-file-system", () => {
   class File { constructor(_: unknown, public name: string) {} get exists() { return world.files.has(this.name); } }
@@ -17,8 +17,8 @@ vi.mock("@/i18n", () => ({ i18n: vi.fn() }));
 vi.mock("@/ui/toast", () => ({ showProblem: vi.fn(), toast: vi.fn() }));
 vi.mock("./notifications", () => ({}));
 vi.mock("./phone-speech", () => ({}));
-vi.mock("./phone-ai", () => ({}));
-vi.mock("./bridge", () => ({ BRIDGE_ENGINE: "bridge", bridgeModel: { engine: "bridge" }, isBridgeOpen: () => world.isBridgeOpen }));
+vi.mock("./phone-ai", () => ({ phoneTextModel: ({ id }: { id: string }) => ({ engine: `local/${id}`, structure: async () => "phone", place: vi.fn() }) }));
+vi.mock("./bridge", () => ({ BRIDGE_ENGINE: "bridge", bridgeModel: { engine: "bridge", structure: () => world.bridge() }, isBridgeOpen: () => world.isBridgeOpen }));
 vi.mock("./keys", () => ({}));
 vi.mock("./entitlement", () => ({ isPro: () => world.isPro }));
 
@@ -63,8 +63,8 @@ it("offers a lighter model only where there is one", async () => {
   expect(PHONE_MODELS.map((model) => lighterThan(model)?.id ?? null)).toEqual([null, "qwen3.5-2b"]);
 });
 
-it("the internet helps only while the model is on its way, with a yes and with Kapka Pro", async () => {
-  const { activeModel, canTidy, readySource } = await phone(7.9);
+it("in the first days the internet comes first, with a yes and with Kapka Pro, and the phone steps in when it is silent", async () => {
+  const { activeModel, canTidy, ownSource, readySource } = await phone(7.9);
   world.files = new Set();
   const { settings } = world;
   const at = (patch: object, isPro = true) => readySource({ ...settings, phoneModel: null, ...patch } as never, isPro);
@@ -77,9 +77,18 @@ it("the internet helps only while the model is on its way, with a yes and with K
   world.isBridgeOpen = false;
   expect([at({}), await activeModel()]).toEqual(["rules", null]);
   world.isBridgeOpen = true;
-  // It is here: the text stays on the phone again, whatever was agreed.
+  // The model is here and the days are not over: still the internet, but many notes at once stay on the phone.
   world.files = new Set(["gemma4-e2b.gguf"]);
-  expect(at({ phoneModel: "gemma4-e2b" })).toBe("model");
+  world.settings = settings;
+  expect([at({ phoneModel: "gemma4-e2b" }), ownSource(), (await activeModel({ isForMany: true }))?.engine]).toEqual(["bridge", "model", "local/gemma4-e2b"]);
+  const model = await activeModel();
+  expect([await model?.structure({} as never), model?.engine, model?.place]).toEqual(["bridge", "bridge", undefined]);
+  world.bridge = () => Promise.reject(new Error("no internet"));
+  expect([await model?.structure({} as never), model?.engine, typeof model?.place]).toEqual(["phone", "local/gemma4-e2b", "function"]);
+  // Called off by the person: nobody else is asked.
+  await expect((await activeModel())?.structure({} as never, { signal: AbortSignal.abort() })).rejects.toThrow("no internet");
+  world.isBridgeOpen = false;
+  expect(readySource()).toBe("model");
   Object.assign(world, { settings, isBridgeOpen: false, fetched: 0 });
 });
 

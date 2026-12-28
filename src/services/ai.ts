@@ -1,7 +1,7 @@
 import { findModel, type PhoneModel } from "@/lib/phone-models";
 import { getSettings, type AiSource, type Settings } from "@/db/settings";
 import type { Translate } from "@/i18n";
-import { AiError, createOwnKeyModel, VENDOR_MODELS, type AiErrorCode, type TextModel } from "@/kapka-ai";
+import { AiError, createOwnKeyModel, VENDOR_MODELS, type AiErrorCode, type CallOptions, type TextModel } from "@/kapka-ai";
 import type { IconName } from "@/ui/text";
 import { BRIDGE_ENGINE, bridgeModel, isBridgeOpen } from "./bridge";
 import { isBlown } from "./engine-fuse";
@@ -9,7 +9,7 @@ import { isPro } from "./entitlement";
 import { isKeyVendor, patchKey, readKey, VENDOR_NAMES } from "./keys";
 import { EngineStopped, phoneTextModel, TooLong } from "./phone-ai";
 import { hasPhoneModels } from "./phone-fit";
-import { activePhoneModel, isModelComing } from "./phone-models";
+import { activePhoneModel } from "./phone-models";
 
 /** Why the chosen source gave no answer. "quota" is money at the vendor, "too_long" is the small window of a model on the phone, "engine" is a model that did not start or was stopped. */
 export type AiProblem = AiErrorCode | "too_long" | "engine";
@@ -21,16 +21,23 @@ export const brokenEngine = (): PhoneModel | null => {
   return model !== null && isBlown(model.id) ? model : null;
 };
 
-/** Also the way through the internet while the model is on its way to the phone. */
+/** Also the way through the internet in the first seven days. */
 export type ReadySource = AiSource | "bridge";
-/** The source that can really work now: a missing key, consent, model or Kapka Pro, or a model that fails every time, means the rules. */
-export const readySource = (settings: Settings = getSettings(), hasPro = isPro()): ReadySource => {
+/** What can really work now without our server: a missing key, consent, model or Kapka Pro, or a model that fails every time, means the rules. */
+export const ownSource = (settings: Settings = getSettings(), hasPro = isPro()): AiSource => {
   const { aiSource, keys, keyVendor } = settings;
   if (aiSource === "model" && !hasPro) return "rules";
   if (aiSource === "key") return keys[keyVendor]?.consentAt == null ? "rules" : "key";
   const model = aiSource === "model" ? activePhoneModel(settings.phoneModel) : null;
-  if (model !== null) return isBlown(model.id) ? "rules" : "model";
-  return aiSource === "model" && isModelComing() && isBridgeOpen() ? "bridge" : "rules";
+  return model === null || isBlown(model.id) ? "rules" : "model";
+};
+/** What one note goes to. In the first seven days, after a yes, the internet comes before the model in the phone. */
+export const readySource = (settings: Settings = getSettings(), hasPro = isPro()): ReadySource =>
+  settings.aiSource === "model" && hasPro && isBridgeOpen() ? "bridge" : ownSource(settings, hasPro);
+/** What many notes at once go to: the phone first, because our server has a limit for a day. */
+const sourceForMany = (settings: Settings, hasPro: boolean): ReadySource => {
+  const own = ownSource(settings, hasPro);
+  return own === "rules" ? readySource(settings, hasPro) : own;
 };
 
 /** What the switch "Sort notes with AI" shows: the choice of the person, whether it works at this moment or not. */
@@ -41,21 +48,44 @@ export const isAiOn = ({ aiSource }: Settings, hasPro: boolean): boolean => aiSo
  * TODO[TIDY]: for the small model try a yes or no question about each pair of a note and a folder.
  */
 export const canTidy = (settings: Settings = getSettings(), hasPro = isPro()): boolean => {
-  const source = readySource(settings, hasPro);
+  const source = sourceForMany(settings, hasPro);
   return source === "key" || source === "bridge" || (source === "model" && activePhoneModel(settings.phoneModel)?.isSmall !== true);
 };
 
+/** The internet first, and when it does not answer, the model in the phone. `engine` and `place` belong to the one that answered last. */
+const bridgeOr = (spare: TextModel): TextModel => {
+  let now = bridgeModel;
+  const run = async <T>(call: (model: TextModel) => Promise<T>, options?: CallOptions): Promise<T> => {
+    if (now === spare) return call(spare);
+    try {
+      return await call(bridgeModel);
+    } catch (error) {
+      if (options?.signal?.aborted === true) throw error;
+      console.warn("bridge", error);
+      now = spare;
+      return call(spare);
+    }
+  };
+  return {
+    get engine() { return now.engine; },
+    get place() { return now.place; },
+    structure: (request, options) => run((model) => model.structure(request, options), options),
+    edit: (request, options) => run((model) => model.edit(request, options), options),
+  };
+};
+
 /** The model behind the chosen source, or null when only the offline rules are left. */
-export const activeModel = async (): Promise<TextModel | null> => {
-  const { keyVendor, keys } = getSettings();
-  const source = readySource();
+export const activeModel = async ({ isForMany = false }: { isForMany?: boolean } = {}): Promise<TextModel | null> => {
+  const settings = getSettings();
+  const { keyVendor, keys } = settings;
+  const source = isForMany ? sourceForMany(settings, isPro()) : readySource();
   if (source === "key") {
     const key = await readKey(keyVendor);
     if (key === null) return null;
     return watched(keyVendor, createOwnKeyModel({ vendor: keyVendor, key, model: keys[keyVendor]?.model }), () => createOwnKeyModel({ vendor: keyVendor, key }));
   }
-  if (source === "bridge") return bridgeModel;
-  const model = source === "model" ? activePhoneModel() : null;
+  const model = ownSource() === "model" ? activePhoneModel() : null;
+  if (source === "bridge") return model === null ? bridgeModel : bridgeOr(phoneTextModel(model));
   return model === null ? null : phoneTextModel(model);
 };
 

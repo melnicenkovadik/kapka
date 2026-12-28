@@ -20,7 +20,7 @@ export const fr: Words = {
   parts: [["du matin|du mat", "morning"], ["de l'apr[èe]s-midi|de l'apr[èe]s midi|de l'aprem", "afternoon"], ["du soir", "evening"], ["de la nuit", "night"]],
   partOf: [["(?:le |au )?soir du", "evening"], ["(?:le |au )?matin du", "morning"], ["(?:l'|dans l')?apr[èe]s-midi du", "afternoon"]],
   after: "apr[èe]s(?=\\s+(?:(?:{H})\\s*h(?:eures?)?(?!\\p{L})|midi|minuit))|à partir de(?=\\s+(?:{H})\\s*h)",
-  at: `(?:à|vers|dès|à partir de|aux alentours de|pour|sur les|ce)${HOUR}`,
+  at: `(?:à|vers|dès|à partir de|aux alentours de|pour|sur les|ce)${HOUR}|de(?=\\s*\\d{1,2}:\\d{2})|après(?=\\s*\\d{1,2}(?:\\s*h\\s*|:)\\d{2})`,
   by: "avant le|avant|d'ici le|d'ici|au plus tard le|au plus tard|pour le|pour(?= {WD})", until: "jusqu'à|jusqu'au|jusqu'en", from: "de|du|dès|à partir du|à partir de|depuis", to: "à|au|jusqu'à|jusqu'au", and: "et",
   on: "le|du|de|pour le|au|ce", of: "de", theDay: "le",
   counted: "personnes|enfants",

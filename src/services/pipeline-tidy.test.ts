@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MIGRATIONS, answer, applySuggest, closeSuggest, createFolder, createNote, deleteFolder, dropSuggest, dropTidy, getFolder, getNote, kvGet, kvSet, listFolders, model, nameProposed, noteChanges, processNote, proposalNow, resumeSuggest, resumeTidy, screen, setTags, startSuggest, startTidy, stopTidy, suggestNow, tickProposed, tickRemoved, tidyNow, titleOf, trashNote, undoSorting, undoTidy, undoTidyOf, updateNote, work, world } from "./pipeline-testbed";
+import { MIGRATIONS, answer, applySuggest, closeSuggest, countOpen, createFolder, createNote, deleteFolder, dropSuggest, dropTidy, getFolder, getNote, kvGet, kvSet, listFolders, model, nameProposed, noteChanges, processNote, proposalNow, resumeSuggest, resumeTidy, screen, setTags, startSuggest, startTidy, stopTidy, suggestNow, tickProposed, tickRemoved, tidyNow, titleOf, trashNote, undoSorting, undoTidy, undoTidyOf, updateNote, work, world } from "./pipeline-testbed";
 
 type LastTidy = import("./tidy").LastTidy;
 const lastTidy = (): LastTidy => JSON.parse(kvGet("lastTidy") ?? "null") as LastTidy;
@@ -57,6 +57,10 @@ describe("tidy up works without a page", () => {
     expect(asked.sort()).toEqual(["free", "ruled"]);
     expect([free, ruled, own, modelled, takenOut].map(placeOf)).toEqual([[work, "model"], [work, "model"], [other(), "person"], [other(), "model"], [null, "person"]]);
     expect(lastTidy()).toMatchObject({ count: 2, seen: 5, missed: 0, problem: null, isStopped: false });
+    // Notes written after it bring the button back, see features/sorting.tsx.
+    expect(countOpen((lastTidy().at ?? 0) + 1)).toBe(0);
+    createNote({ body: "Something new", source: "text", createdAt: (lastTidy().at ?? 0) + 5 });
+    expect(countOpen((lastTidy().at ?? 0) + 1)).toBe(1);
     expect(tidyNow()).toBeNull();
   });
   it("keeps what is written, moved and deleted while it works", async () => {

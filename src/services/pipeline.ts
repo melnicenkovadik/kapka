@@ -14,7 +14,7 @@ import { FOLDER_CHOICES } from "@/features/default-folders";
 import { planAction, sortActions, toOffer, type Action, type Offer } from "@/lib/actions";
 import type { TextModel } from "@/kapka-ai";
 import { startOfDay, toOffsetIso } from "@/lib/dates";
-import { structureText, type StructureItem, type StructureResult } from "@/lib/heuristic";
+import { detectLanguage, structureText, type StructureItem, type StructureResult } from "@/lib/heuristic";
 import { corrections, isMaybeKnown, mergeSaid, newPlans, readShown, type Said } from "@/lib/new-plans";
 import type { SortInput } from "@/lib/note-tasks";
 import { splitAdded } from "@/lib/said-parts";
@@ -46,12 +46,13 @@ export const useRun = (id: string): Run | undefined =>
  * Plans nobody is sure of: an hour that reads two ways, a sentence the rules do not know, a photo. The person ticks them.
  * WHY in the database: a note may be saved with no screen after it (a late transcription, a locked phone, an app closed at once), and Home shows them then.
  */
-type Offered = { id: string; offers?: Offer[]; /** Looked at and left without a tick, while a model is still to come: its answer does not ask them again. */ seen?: Offer[] };
+type Offered = { id: string; offers?: Offer[]; /** Looked at and left without a tick: they stay in the note, and Home does not ask about them again. */ seen?: Offer[]; /** Thrown away by a swipe. Only the person's own "Sort again" may ask about them once more. */ gone?: Offer[] };
 const offered = queue<Offered>("offers");
 const offeredFor = (id: string): Offered | undefined => offered.list().find((entry) => entry.id === id);
-const setOffers = (id: string, offers: Offer[]): void => {
-  const fresh = newPlans(offers, offeredFor(id)?.seen ?? []);
-  if (fresh.length > 0) offered.put({ id, offers: fresh });
+const setOffers = (id: string, found: Offer[]): void => {
+  const { seen, gone = [] } = offeredFor(id) ?? {};
+  const offers = newPlans(found, gone);
+  if (offers.length > 0 || gone.length > 0) offered.put({ id, offers, seen, gone });
   else offered.drop(id);
 };
 /** What still waits for an answer. A plan that was made of it, whatever the person did to it later, is an answer. */
@@ -59,19 +60,24 @@ export const offersOf = (id: string): Offer[] => {
   const offers = offeredFor(id)?.offers;
   return offers === undefined || getNote(id)?.deletedAt !== null ? [] : newPlans(offers, knownPlans(id));
 };
-/** For Home: the notes whose offers nobody has seen. Yesterday's question is not asked any more. */
+/** For the page of the note. Yesterday's question is not asked any more. */
+export const freshOffers = (id: string, now: number): Offer[] =>
+  offersOf(id).filter(({ dueAt, repeat }) => dueAt === null || repeat !== null || dueAt >= startOfDay(now).getTime());
+/** For Home: the notes whose offers nobody has seen. */
 export const openOffers = (now: number): { id: string; offers: Offer[] }[] =>
-  offered.list().map(({ id }) => ({ id, offers: offersOf(id).filter(({ dueAt, repeat }) => dueAt === null || repeat !== null || dueAt >= startOfDay(now).getTime()) })).filter(({ offers }) => offers.length > 0);
-/** The person has seen them and left. */
+  offered.list().map(({ id }) => ({ id, offers: newPlans(freshOffers(id, now), offeredFor(id)?.seen ?? []) })).filter(({ offers }) => offers.length > 0);
+/** The person has seen them and left. WHY they are kept: a plan without a tick was gone for good, and nobody had been told. */
 export const closeOffers = (id: string): void => {
   const entry = offeredFor(id);
   if (entry === undefined) return;
-  if (waiting.list().some((other) => other.id === id)) offered.put({ id, seen: [...(entry.seen ?? []), ...(entry.offers ?? [])] });
-  else offered.drop(id);
+  const { offers = [], seen = [], gone = [] } = entry;
+  if (gone.length === 0 && newPlans(offers, knownPlans(id)).length === 0 && !waiting.list().some((other) => other.id === id)) offered.drop(id);
+  else offered.put({ id, offers, seen: [...seen, ...newPlans(offers, seen)], gone });
 };
 /** Thrown away by a swipe, one of them, and taken back with "Undo". */
-export const dropOffer = (id: string, offer: Offer): void => offered.put({ ...offeredFor(id), id, offers: offersOf(id).filter((other) => JSON.stringify(other) !== JSON.stringify(offer)) });
-export const bringOfferBack = (id: string, offer: Offer): void => offered.put({ ...offeredFor(id), id, offers: [...offersOf(id), offer] });
+const without = (offers: Offer[], offer: Offer): Offer[] => offers.filter((other) => JSON.stringify(other) !== JSON.stringify(offer));
+export const dropOffer = (id: string, offer: Offer): void => offered.put({ ...offeredFor(id), id, offers: without(offersOf(id), offer), gone: [...(offeredFor(id)?.gone ?? []), offer] });
+export const bringOfferBack = (id: string, offer: Offer): void => offered.put({ ...offeredFor(id), id, offers: [...offersOf(id), offer], gone: without(offeredFor(id)?.gone ?? [], offer) });
 export const setPoints = (id: string, points: number): void => setRun(id, { points });
 
 /** WHY: an outage is news once, not beside every new note. It is told again after the engine has worked in between, or when the person asks to sort again. */
@@ -113,7 +119,7 @@ const readImages = async (note: Note, isFirst: boolean): Promise<Said[]> => {
 
 type How = { isFirst: boolean; fromPhoto: boolean; /** The words as they were said. A text that differs from them has the hand of the person in it. */ body: string; /** What the rules did a moment ago: this answer adds to it, in the same batch. */ before: string | null; /** The text that was read. When the note says something else by now, new plans are only offered. */ seen: string; isLast: boolean };
 /** `shown`: the same answer with plans read from its own text, for when that text takes the place of the words as they were said. Null when there is nothing to choose. */
-const apply = (id: string, said: StructureResult, engine: string, { isFirst, fromPhoto, body, before, seen, isLast }: How, shown: StructureResult | null = null): string | null =>
+const apply = (id: string, said: StructureResult, engine: string, { isFirst, fromPhoto, body, before, seen, isLast }: How, shown: StructureResult | null = null, leads = false): string | null =>
   write(() => {
     const note = getNote(id);
     if (note === null) return null;
@@ -136,7 +142,9 @@ const apply = (id: string, said: StructureResult, engine: string, { isFirst, fro
     const isShown = rewrite && shown !== null;
     const found = isShown ? shown : said;
     const own: Note = isUntouched ? { ...note, ...placed?.before } : placed === null ? note : { ...note, title: placed.title === note.title ? (placed.before.title ?? note.title) : note.title };
-    const old = isShown ? (placed?.plans ?? []).filter((plan) => plan.isAsLeft && !found.items.some(({ planId }) => planId === plan.id)) : [];
+    // A model that leads gives the plans their names and dates, and what the rules made of the talk goes away.
+    const isNew = isShown || (leads && isFirst && isUntouched);
+    const old = isNew ? (placed?.plans ?? []).filter((plan) => plan.isAsLeft && !found.items.some(({ planId }) => planId === plan.id)) : [];
     const plans = found.items.filter(({ planId }) => planId === undefined || placed?.plans.some((plan) => plan.id === planId && plan.isAsLeft) === true).map((item) => ({ item, plan: toOffer(item) }));
     const known = knownPlans(id).filter((plan) => !old.some((other) => other.id === plan.id));
     const corrected = corrections(plans.map(({ plan }) => plan), known, isShown ? found.cleanText : seen);
@@ -148,7 +156,7 @@ const apply = (id: string, said: StructureResult, engine: string, { isFirst, fro
       const own = known.find((other) => other.id === change?.planId);
       // A plan that the person has moved by hand is moved again only when they say so.
       if (own !== undefined) { const left = own.was?.at(-1); return [{ ...item, movesId: own.id, ...(left?.dueAt === own.dueAt && left.repeat === own.repeat ? {} : { isDoubtful: true }) }]; }
-      return [isMaybeKnown(plan, known) || newPlans([plan], gone).length === 0 || (isShown && isMaybeKnown(plan, gone)) ? { ...item, isDoubtful: true } : item];
+      return [isMaybeKnown(plan, known) || newPlans([plan], gone).length === 0 || (isNew && isMaybeKnown(plan, gone)) ? { ...item, isDoubtful: true } : item];
     });
     // A folder that was asked for and is not here waits for the person, and an order that was taken back is not done by the model instead.
     const order = orderOf(id);
@@ -214,10 +222,14 @@ const styled = (answer: StructureResult, source: string): StructureResult => {
   };
 };
 const lastOf = (parts: Said[]): Date => new Date(Math.max(...parts.map(({ at }) => at)));
+/** One on a server reads speech better than the rules do, see `mergeLed`. */
+const isLeader = ({ engine }: TextModel): boolean => !engine.startsWith("local/");
 /** The model's answer with everything the rules found in the same words. The only way from a model to plans. */
 const askModel = async (model: TextModel, input: SortInput, parts: Said[], rules: StructureItem[], signal?: AbortSignal): Promise<StructureResult & { /** Its own plans, before the rules joined them. */ alone: StructureItem[] }> => {
-  const answer = styled(await model.structure({ ...input, now: toOffsetIso(input.now) }, { signal }), input.text);
-  return { ...answer, alone: answer.items, items: mergeSaid(answer.items, rules, parts, input.now) };
+  // WHY: told that the phone speaks Russian, a model on a server gave a Ukrainian note a Russian name and Russian plans.
+  const locale = isLeader(model) ? detectLanguage(input.text, input.locale) : input.locale;
+  const answer = styled(await model.structure({ ...input, locale, now: toOffsetIso(input.now) }, { signal }), input.text);
+  return { ...answer, alone: answer.items, items: mergeSaid(answer.items, rules, parts, input.now, isLeader(model)) };
 };
 /** Only the model on the phone: titles of other notes do not leave it. What went wrong here must not cost the answer that is already there. */
 const placeAgain = async ({ place }: TextModel, input: SortInput, first: string | null): Promise<string | null> => {
@@ -242,7 +254,8 @@ export const findPlans = async (note: Note, text: string, signal?: AbortSignal):
   if (parts.length === 0) return { engine: "heuristic", items: [] };
   const rules = readRules(note, parts).items;
   const model = await activeModel();
-  return { engine: model?.engine ?? "heuristic", items: (model === null ? rules : (await askModel(model, inputOf(note, text, lastOf(parts)), parts, rules, signal)).items).map(toOffer) };
+  const items = model === null ? rules : (await askModel(model, inputOf(note, text, lastOf(parts)), parts, rules, signal)).items;
+  return { engine: model?.engine ?? "heuristic", items: items.map(toOffer) };
 };
 /** The plans the person picked. Those the note already has are not made twice. */
 export const addPlans = (noteId: string, plans: readonly Offer[]): { batchId: string | null; added: number } => {
@@ -255,17 +268,24 @@ export const addPlans = (noteId: string, plans: readonly Offer[]): { batchId: st
  * Sorts a saved note. The rules place it at once, so its reminders are there whatever happens next; the model then adds to what they did.
  * `resumed`: a first sorting that goes on after a pause. `isAsSaid`: the words of its recording have only now become text, so nothing in it was added later.
  */
-export const processNote = async (id: string, resumed: Waiting | null = null, isAsSaid = false): Promise<void> => {
+export const processNote = async (id: string, resumed: Waiting | null = null, isAsSaid = false, isAdded = false): Promise<void> => {
   // The words of the recording came while the note without them is being sorted: they get their turn right after it.
   if (isAsSaid && getNote(id)?.sortState === "sorting") return heardLate.put({ id });
-  await sortOnce(id, resumed, isAsSaid);
-  if (!heardLate.list().some((entry) => entry.id === id) || getNote(id)?.sortState === "sorting" || getNote(id)?.deletedAt != null) return;
+  await sortOnce(id, resumed, isAsSaid, isAdded);
+  const late: Late | undefined = heardLate.list().find((entry) => entry.id === id);
+  if (late === undefined || getNote(id)?.sortState === "sorting" || getNote(id)?.deletedAt != null) return;
   heardLate.drop(id);
-  await sortOnce(id, null, true);
+  await sortOnce(id, null, late.isAdded !== true, late.isAdded);
+};
+/** Something was added to a note that is there already. While it is being sorted, the new part gets its turn right after. */
+export const processAdded = async (id: string): Promise<void> => {
+  if (getNote(id)?.sortState !== "sorting") return processNote(id, null, false, true);
+  if (!heardLate.list().some((entry) => entry.id === id)) heardLate.put({ id, isAdded: true });
 };
 /** On disk, as the rest: an app closed in between must not lose the plans in those words. */
-const heardLate = queue("heardLate");
-const sortOnce = async (id: string, resumed: Waiting | null, isAsSaid: boolean): Promise<void> => {
+type Late = { id: string; /** Said into a note that was there, not the words of its recording. */ isAdded?: true };
+const heardLate = queue<Late>("heardLate");
+const sortOnce = async (id: string, resumed: Waiting | null, isAsSaid: boolean, isAdded = false): Promise<void> => {
   const note = getNote(id);
   if (note === null || note.deletedAt !== null || note.sortState === "sorting") return;
   const isFirst = note.engine === null || resumed !== null;
@@ -274,7 +294,8 @@ const sortOnce = async (id: string, resumed: Waiting | null, isAsSaid: boolean):
   updateNote(id, { sortState: "sorting" });
   setRun(id, { notice: null, newFolder: null, batchId: before });
   // Asked anew: what the person has left without a tick may be offered again. A model that goes on after the rules keeps their questions.
-  if (!isPlaced) offered.drop(id);
+  // Something added to the note is not such a question: what was seen or thrown away stays so.
+  if (!isPlaced && !isAdded) offered.drop(id);
   if (isFirst && !isPlaced) waiting.put({ id, batchId: null, tries: resumed?.tries });
   // A note thrown away meanwhile goes on when it is brought back.
   const finish = (): void => {
@@ -330,7 +351,7 @@ const sortOnce = async (id: string, resumed: Waiting | null, isAsSaid: boolean):
       const found = { ...answer, cleanText: cleaned ?? answer.cleanText, folderId: fresh.folderId === null ? await placeAgain(model, input, answer.folderId) : answer.folderId };
       const plansShown = isFirst && found.cleanText !== rules.cleanText ? readShown(found.alone, found.cleanText, parts, (some) => readRules(fresh, some).items.map((item) => ({ ...item, planId: idOf(item) }))) : null;
       const shown = plansShown === null ? null : { ...found, items: plansShown };
-      apply(id, shown === null ? { ...found, cleanText: rules.cleanText } : found, model.engine, { ...how, before: placed, seen: left.body, isLast: true }, shown);
+      apply(id, shown === null ? { ...found, cleanText: rules.cleanText } : found, model.engine, { ...how, before: placed, seen: left.body, isLast: true }, shown, isLeader(model));
       tellOnce(null, model.engine, isFirst);
     } catch (error) {
       console.warn("sorting", model.engine, error);
@@ -360,10 +381,10 @@ const resume = async ({ id }: { id: string }): Promise<void> => {
 /** At every start, and when a model arrives: what was not finished goes on from what the rules did. What the person changed stays. */
 export const sortWaiting = async (): Promise<void> => {
   for (const entry of waiting.list()) await resume(entry);
-  for (const { id } of heardLate.list()) {
+  for (const { id, isAdded } of heardLate.list() as Late[]) {
     if (getNote(id)?.deletedAt != null) continue;
     heardLate.drop(id);
-    await sortOnce(id, null, true);
+    await sortOnce(id, null, isAdded !== true, isAdded);
   }
 };
 

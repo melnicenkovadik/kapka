@@ -3,7 +3,7 @@ import { getNote, swapBody } from "@/db/notes";
 import { aboutLine } from "@/db/settings";
 import { speechLocale } from "@/i18n";
 import type { EditAction, Tone } from "@/kapka-ai";
-import { applyEdit, type Range } from "@/lib/ask";
+import { applyEdit, withoutEmpty, type Range } from "@/lib/ask";
 import { checklistFrom } from "@/lib/heuristic";
 import { activeModel, problemOf, type AiProblem } from "./ai";
 
@@ -44,7 +44,9 @@ export const editNote = async (id: string, ask: EditAsk, part?: Range): Promise<
   stops.set(id, stop);
   set(id, { work: { ask, at: "going" } });
   try {
-    const answer = await answerTo(text, ask, stop.signal);
+    // "Add five empty items" may be the person's own request.
+    const tidy = ask.action === "custom" ? (some: string) => some : withoutEmpty;
+    const answer = tidy(await answerTo(tidy(text), ask, stop.signal));
     if (stop.signal.aborted) return null;
     // An answer to a text that is not there any more would throw away what the person wrote meanwhile.
     if (answer === "") throw new Error("Empty answer");

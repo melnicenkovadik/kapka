@@ -1,12 +1,47 @@
-import { foreignOf, glossed, restored } from "./languages/gloss";
+import { foreignOf, glossed, restored, SIGH } from "./languages/gloss";
 import type { Foreign } from "./languages/words";
 import { spellRanges } from "./length";
-import { ANY_WEEKDAY, CARDINALS, type DateSpan, EN_HOURS, HALF, parseDate, saidParts, spellOrders, toNumber, W } from "./parse-date";
+import { ANY_WEEKDAY, CARDINALS, type DateSpan, EN_HOURS, HALF, ORDINAL, parseDate, saidParts, spellOrders, toNumber, W } from "./parse-date";
+
+const HEDGE = "я\\s+спать(?=\\s*,)|типа|типо|походу|вроде(?:\\s+бы)?|начебто|нібито|блин|бля(?:ть|дь)?|(?:я\\s+)?хз|(?:это\\s+самое|це\\s+саме)(?!\\s+[а-яіїєґё]+(?:ое|ее|е)(?![а-яіїєґё]))|(?:и\\s+|і\\s+)?кстати|до\\s+речі|i\\s+guess|basically|(?<=[^.!?\\s]\\s+)(?:наверное|наверно|мабуть|напевно)";
+const HEDGES = new RegExp(`(?<![${W}])(?<!(?:что-то|чего-то|нечто|щось|чогось)\\s+)(?:${HEDGE})(?![${W}])\\s*,?\\s*`, "gi");
+const HOUR_WORD = `(?:\\d{1,2}|${CARDINALS}|(?:${ORDINAL})ь?ій)`;
+/** "Somewhere about two": the hour is what matters. "Somewhere in the cupboard" stays. */
+const ABOUT_HOUR = new RegExp(`(?<![${W}])(?:где-то|десь|примерно|приблизно|орієнтовно)\\s+(?=(?:(?:в|во|о|об|на)\\s+${HOUR_WORD}|после|після)(?![${W}]))`, "gi");
+/** "Tomorrow evening, around eight", "at about 8", "around 8 pm". "About 8 people" and "around 3 parks" are no hours. */
+const EN_HOUR = `(?:${EN_HOURS}|\\d{1,2}(?::\\d{2})?)`;
+const EN_ABOUT = new RegExp(`(?:\\bat\\s+(?:around|about)|(?<=\\b(?:morning|afternoon|evening|night|tonight|today|tomorrow|[a-z]+day),?\\s+)(?:around|about)(?=\\s+${EN_HOUR}\\b(?!\\s+[a-z]+s\\b))|\\b(?:around|about)(?=\\s+${EN_HOUR}\\s*(?:$|[,.!?;]|[ap]\\.?m\\b|o['’]?clock|in\\s+the\\s|on\\s|tonight|today|tomorrow)))\\s+(?=${EN_HOUR}(?![\\w%]))`, "gim");
+/** "Часов в семь", "годині о сьомій": the words of the hour the other way round. */
+const TURNED = new RegExp(`(?<![${W}])(час(?:ов|а)|годині)\\s+((?:в|о|об)\\s+${HOUR_WORD})(?![${W}])`, "gi");
+/** "В час обед": one o'clock. "Раз в час", "60 км в час" and "в час ночи" are not. */
+const AT_ONE = new RegExp(`(?<![${W}])(?<!(?:раза?|разів|км|километр\\S*|метр\\S*|\\d|не)\\s+)в\\s+час(?![${W}])(?!\\s+(?:дня|ночи|пик|икс|х)(?![${W}]))`, "gi");
+const COUNTED = new RegExp(`(^|[\\s,;.]+)(?<![${W}])(?:во-первых|во-вторых|в-третьих|в-четв[её]ртых|в-пятых|по-перше|по-друге|по-трет[єе]|по-четверте|по-п'яте|firstly|secondly|thirdly)(?![${W}])[\\s,:]*`, "gi");
+/** "Call the bank, before noon": one plan with its hour. */
+const LOOSE = /,\s*(?=(?:before|until|till|by|around|about|до|після|после)\s+(?:noon|midnight|\d|обед|обід|полуд)[^,]*(?:[,.!?]|$))/giu;
+/** "The meeting, it is on Thursday": the same thing once more. */
+const SAME = /,\s*(?:оно|он|она|воно|він|вона|it)\s+(?=(?:в|у|на|о|об|at|on)\s)/giu;
+/** "1. the report 2. the holiday 3. the password", said or typed in one line. */
+const uncounted = (line: string): string => {
+  if (!/^\s*1[.)]\s+\p{L}.*\s2[.)]\s+\p{L}/u.test(line)) return line;
+  let rest = line.replace(/^\s*1[.)]\s+/, "");
+  for (let number = 2; ; number += 1) {
+    const next = rest.replace(new RegExp(`[\\s,;.]+${number}[.)]\\s+(?=\\p{L})`, "u"), ". ");
+    if (next === rest) return rest;
+    rest = next;
+  }
+};
+/**
+ * The same words without what people only fill their speech with. For the rules, never for the text of the note.
+ * WHY: "call mom, at about seven, probably" was three pieces for them, and the last two became plans of their own.
+ */
+const plainly = (text: string): string =>
+  text.split("\n").map(uncounted).join("\n").replace(COUNTED, (_, before: string) => (/\S/.test(before) || before !== "" ? ". " : "")).replace(HEDGES, "").replace(SAME, " ").replace(LOOSE, " ").replace(ABOUT_HOUR, "").replace(EN_ABOUT, "at ").replace(TURNED, "$2 $1").replace(AT_ONE, "в 13:00")
+    .replace(new RegExp(`(?<![${W}])нада(?![${W}])`, "gi"), "надо").replace(/,\s*(?=[.!?]|$)/gm, "").replace(/^[\s.,]+/, "");
 
 /** People correct themselves aloud: "at five, oh no, at six". The last said is what they mean, so the first date and the words of the correction are taken out before anything is read. */
 const SLIP = "ой|стоп|чекай(?:те)?|стривай(?:те)?|вибач(?:те)?|перепрошую|сорі|сорри|извини(?:те)?|прости(?:те)?|погоди(?:те)?|подожди(?:те)?|sorry|wait|oops|my\\s+bad";
 const NO = "(?:(?:хоча|хотя|а|та|но|але|or|oh|well|but)\\s+)?(?:ні|нет|no|nope)";
-const RATHER = "(?:(?:а|та|або|чи|или|but|well|or)\\s+)?(?:точніше|вірніше|точнее|вернее|верніше|rather|i\\s+mean[t]?|scratch\\s+that|correction|make\\s+(?:it|that)|(?:я\\s+)?(?:маю\\s+на\\s+увазі|мав\\s+на\\s+увазі|мала\\s+на\\s+увазі|имею\\s+в\\s+виду|имел[аи]?\\s+в\\s+виду|хоті(?:в|ла)\\s+сказати|хотел[аи]?\\s+сказать))";
+const RATHER = "(?:(?:или|або|чи|or)\\s+(?:(?:давай(?:те)?|нехай|пусть|может|може|maybe)\\s+)*(?:лучше|краще|better|rather)(?:\\s+(?:давай(?:те)?|уже|вже))?|(?:(?:а|та|або|чи|или|but|well|or)\\s+)?(?:точніше|вірніше|точнее|вернее|верніше|rather|i\\s+mean[t]?|scratch\\s+that|correction|make\\s+(?:it|that)|(?:я\\s+)?(?:маю\\s+на\\s+увазі|мав\\s+на\\s+увазі|мала\\s+на\\s+увазі|имею\\s+в\\s+виду|имел[аи]?\\s+в\\s+виду|хоті(?:в|ла)\\s+сказати|хотел[аи]?\\s+сказать)))";
 /** These also join words that correct nothing, so they count only right between two dates. */
 const WEAK = "тобто|то\\s+есть|краще|лучше|better|actually|let's\\s+say|нехай|давай(?:те)?|пусть|ладно|окей|okay|ok";
 const MARK = new RegExp(`(?<![${W}])(?:(?:${SLIP}|${NO}|${RATHER}|${WEAK})(?![${W}])[\\t ,.…!:–—-]*)+`, "gi");
@@ -35,7 +70,12 @@ const cutOut = (text: string, pieces: { from: number; to: number; put?: string }
 /** Pieces that follow one another with nothing but spaces between them. */
 const runFrom = (text: string, parts: DateSpan[], start: number): DateSpan[] => {
   const run = parts.slice(start, start + 1);
-  for (const part of parts.slice(start + 1)) { if (!NEAR.test(text.slice(run[run.length - 1]?.to, part.from))) break; run.push(part); }
+  for (const part of parts.slice(start + 1)) {
+    const between = text.slice(run[run.length - 1]?.to, part.from);
+    // "On Friday, tomorrow I am busy": the second day begins another thought.
+    if (!NEAR.test(between) || (/[,.]/.test(between) && part.hasDay && run.some((one) => one.hasDay))) break;
+    run.push(part);
+  }
   return run;
 };
 const isAlike = (a: DateSpan, b: DateSpan): boolean => (a.hasDay && b.hasDay) || (a.hasTime && b.hasTime);
@@ -182,8 +222,9 @@ const withoutOld = (text: string, now: Date): string =>
     return old.length === 0 ? rest : rest.replace(sentence, () => cutOut(sentence, old));
   }, text);
 
-export const settle = (said: string, now: Date, language: Foreign | null = foreignOf(said)): Settled => {
-  if (language === null) return settled(said, now);
+export const settle = (words: string, now: Date, language: Foreign | null = foreignOf(words)): Settled => {
+  const said = words.replace(SIGH, "$1");
+  if (language === null) return settled(plainly(said), now);
   const gloss = glossed(said, language);
   const { text, doubts } = settled(gloss.text, now);
   return { text: text === gloss.text ? said : restored(gloss, text), doubts: doubts.map((words) => restored(gloss, words)) };

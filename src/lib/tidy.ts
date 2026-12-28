@@ -62,7 +62,9 @@ export const planTidy = (notes: readonly TidyNote[], folders: readonly TidyFolde
   };
   const going = new Map<string, number>();
   for (const note of seen) { const to = target(note); if (to !== null) going.set(to, (going.get(to) ?? 0) + 1); }
-  const isWorth = (to: string | null): to is string => to !== null && (folder.get(to)?.isNew !== true || (going.get(to) ?? 0) >= NEW_FOLDER_FROM);
+  // Beside folders of one's own a new one has to be worth it. Without any, three notes on three topics would all stay where they are, and the button would do nothing.
+  const newFrom = folders.some(({ isNew }) => !isNew) ? NEW_FOLDER_FROM : 1;
+  const isWorth = (to: string | null): to is string => to !== null && (folder.get(to)?.isNew !== true || (going.get(to) ?? 0) >= newFrom);
   const uses = new Map(Object.entries(tagsInUse).map(([tag, count]) => [tag.toLowerCase(), count]));
   // A note with tags is found already. A model told to prefer tags in use only piles more on top: "#plans" on a note about pruning a tree.
   const added = (note: TidyNote): string[] => (note.tags.length > 0 ? [] : (guess.get(note.id)?.tags ?? []));

@@ -9,7 +9,7 @@ import { useSettings } from "@/db/settings";
 import { phoneOf, setPhone, useI18n } from "@/i18n";
 import { useLive } from "@/db/client";
 import { DAY } from "@/lib/dates";
-import { readySource } from "@/services/ai";
+import { ownSource, readySource } from "@/services/ai";
 import { hearWaiting } from "@/services/capture";
 import { useSpeechPack } from "@/services/phone-speech";
 import { sortWaiting } from "@/services/pipeline";
@@ -75,7 +75,8 @@ export const useStartup = (isOpen: boolean): void => {
   // At every start, and again when the speech pack or the model arrives: what was not finished goes on.
   const canHear = useSpeechPack().at === "ready";
   useEffect(() => { hearWaiting().catch((error: unknown) => console.warn("unheard", error)); }, [canHear]);
-  const source = useLive(readySource);
+  // WHY both: the internet may stay the first choice while the model arrives, and a note that waited for it must not wait on.
+  const source = useLive(() => `${readySource()} ${ownSource()}`);
   useEffect(() => { sortWaiting().then(resumeTidy).then(resumeSuggest).catch((error: unknown) => console.warn("waiting notes", error)); }, [source]);
   useEffect(() => {
     QuickActions.setItems([

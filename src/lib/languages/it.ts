@@ -19,7 +19,7 @@ export const it: Words = {
   parts: [["di mattina|del mattino|della mattina|di mattino|mattina", "morning"], ["del pomeriggio|di pomeriggio", "afternoon"], ["di sera|della sera", "evening"], ["di notte|della notte", "night"]],
   partOf: [["(?:la )?sera del", "evening"], ["(?:la )?mattina del|(?:il )?mattino del", "morning"], ["(?:il )?pomeriggio del", "afternoon"]],
   after: "dopo le|dopo l'(?=una)",
-  at: "alle ore|alle|all'|dalle ore|dalle|dall'(?=una)|ore|verso le|verso l'(?=una)|verso(?= mezz)|intorno alle|attorno alle|a(?= mezz(?:ogiorno|anotte))|per le(?=\\s+{CLOCK}\\s*(?:$|[,.;!?]|{DONE}))",
+  at: "alle ore|alle|all'|dalle ore|dalle|dall'(?=una)|ore|verso le|verso l'(?=una)|verso(?= mezz)|intorno alle|attorno alle|a(?= mezz(?:ogiorno|anotte))|per le(?=\\s*\\d{1,2}:\\d{2})|per le(?=\\s+{CLOCK}\\s*(?:$|[,.;!?]|{DONE}))",
   by: "entro le|entro l'(?=una)|entro|prima delle|prima di(?= (?:mezz|{WD}))|prima del", until: "fino alle|fino all'(?=una)|fino a|fino al|sino alle", from: "dalle|dall'(?=una)|da|dal|dalla", to: "alle|all'(?=una)|a|al|alla|fino alle|fino al|fino a", and: "e|ed",
   on: "il giorno|giorno|il|la|di|del|della|per il|per|nel|lo", of: "di|del", theDay: "il giorno|giorno|il|per il",
   counted: "persone|bambine|ragazze|amiche|signore|colleghe|sorelle|nonne|zie|cugine|maestre|clienti",

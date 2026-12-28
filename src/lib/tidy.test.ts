@@ -54,6 +54,11 @@ it("takes a new folder for a note about none of the folders, and for one in Pers
   expect(await findPlace(model("mine", null), own, fresh)).toMatchObject({ folderId: "mine" });
   expect(await findPlace(model("health"), [], fresh)).toEqual({ folderId: "health", tags: ["last"] });
 });
+it("makes the first folders for single notes too, when there are none", () => {
+  const fresh = folders.filter(({ isNew }) => isNew);
+  const plan = planTidy([note("a", null), note("b", null)], fresh, [{ noteId: "a", folderId: "health", tags: [] }, { noteId: "b", folderId: null, tags: [] }], {});
+  expect(plan).toEqual({ folders: fresh, changes: [{ noteId: "a", title: "a", to: "health", from: null, tags: [] }], texts: [] });
+});
 it("a note for a new folder that is not made goes where its words point", () => {
   const guesses = [{ noteId: "a", folderId: "health", tags: [], said: "todo" }, { noteId: "b", folderId: "health", tags: [], said: null }];
   expect(planTidy([note("a", null), note("b", null)], folders, guesses, {})).toMatchObject({ folders: folders.slice(0, 2), changes: [{ noteId: "a", to: "todo" }] });

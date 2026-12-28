@@ -1,6 +1,6 @@
 import { settle } from "./corrected";
 import { toOffsetIso } from "./dates";
-import { isStartingFolder, type Language, structureText, withoutTalk, type StructureInput, type StructureItem, type StructureResult } from "./heuristic";
+import { detectLanguage, isStartingFolder, type Language, structureText, withoutTalk, type StructureInput, type StructureItem, type StructureResult } from "./heuristic";
 import { foreignOf, FOREIGN, glossed, wordsOf } from "./languages/gloss";
 import type { Foreign } from "./languages/words";
 import { readLength, spellRanges } from "./length";
@@ -217,6 +217,21 @@ export const readPlace = (answer: string, base: StructureResult, { text, folders
   };
 };
 
+const NATIVE = ["en", "uk", "ru"] as const;
+/**
+ * The language to ask about folders in: that of their names. WHY: asked in Russian about "Дім" and "Покупки", the strong model answered "no folder" to six notes of seven,
+ * and asked in Ukrainian it put the same notes right. The names decide only when it is clear, otherwise the note does.
+ */
+export const folderLanguage = (names: readonly string[], language: Language): Language => {
+  const known = [...NATIVE, ...FOREIGN].map((one) => ({ one, count: names.filter((name) => filed(one).some(([, folder]) => folder === name)).length }));
+  const most = Math.max(...known.map(({ count }) => count));
+  if (most > 0) return known.find(({ one, count }) => count === most && one === language)?.one ?? known.find(({ count }) => count === most)?.one ?? language;
+  const all = names.join(" ");
+  const isCyrillic = /[а-яіїєґё]/i.test(all);
+  if (isCyrillic !== (language === "uk" || language === "ru")) return detectLanguage(all, "");
+  return !isCyrillic ? language : /[іїєґ]/i.test(all) ? "uk" : /[ыэъё]/i.test(all) ? "ru" : language;
+};
+
 export type SortInput = StructureInput & { tags?: string[] | undefined; about?: string | undefined; wishes?: string | undefined; longTitles?: boolean | undefined };
 const languageOf = (code: string): Language => (code === "ru" || code === "en" ? code : (FOREIGN.find((one) => one === code) ?? "uk"));
 /** A folder as "Tidy up" offers it, with titles of notes that are in it. */
@@ -263,8 +278,11 @@ export const placeNote = async (ask: Ask, input: Omit<SortInput, "folders"> & { 
   const { folders, about, wishes } = input;
   const text = withoutMarks(input.text);
   const own = folders.flatMap(({ notes, ...folder }) => (notes === undefined ? [] : [{ ...folder, notes }]));
-  const raw: unknown = JSON.parse(await ask(own.length > 0 ? shelfQuestion(text, language, own, about, wishes) : placeQuestion(text, language, folders.map(({ name }) => name), about, false, wishes)));
-  return isRecord(raw) ? { folderId: folders.find(({ name }) => name === raw.folder)?.id ?? null, tags: readTags(raw.tags, input) } : { folderId: null, tags: [] };
+  const names = folders.map(({ name }) => name);
+  const named = folderLanguage(names, language);
+  const raw: unknown = JSON.parse(await ask(own.length > 0 ? shelfQuestion(text, named, own, about, wishes) : placeQuestion(text, named, names, about, false, wishes)));
+  // Tags come in the language of the question. In another language than the note has they are worse than none.
+  return isRecord(raw) ? { folderId: folders.find(({ name }) => name === raw.folder)?.id ?? null, tags: named === language ? readTags(raw.tags, input) : [] } : { folderId: null, tags: [] };
 };
 /** Both questions with the rules under them: whatever the model answers, nothing the rules found is lost. */
 export const sortNote = async (ask: Ask, input: SortInput, isSmall = false): Promise<StructureResult> => {
@@ -275,6 +293,11 @@ export const sortNote = async (ask: Ask, input: SortInput, isSmall = false): Pro
   const written = withoutMarks(own === null ? input.text : input.text.normalize("NFC"));
   const text = spellRanges(settle(written, input.now, own).text, input.now, undefined, own);
   const plans = readPlans(await ask(plansQuestion(text, language, input.now, input.about)), text, input.now, own);
-  const place = readPlace(await ask(placeQuestion(written, language, input.folders.map(({ name }) => name), input.about, input.longTitles, input.wishes)), base, { ...input, text: written }, isSmall);
+  const names = input.folders.map(({ name }) => name);
+  const named = folderLanguage(names, language);
+  const [answer, about] = [await ask(placeQuestion(written, language, names, input.about, input.longTitles, input.wishes)), { ...input, text: written }];
+  const first = readPlace(answer, base, about, isSmall);
+  // The title and the tags are right in the language of the note, the folder in that of the folders, so it is asked about once more.
+  const place = named === language ? first : { ...readPlace(await ask(placeQuestion(written, named, names, input.about, false, input.wishes)), base, about, isSmall), title: first.title, tags: first.tags };
   return { ...base, ...place, items: doubtHours(mergePlans(plans, base.items, saidDates(text, input.now, own), input.now), unsureHours(input.text)) };
 };

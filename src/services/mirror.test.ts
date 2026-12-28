@@ -1,14 +1,11 @@
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { beforeEach, expect, it, vi } from "vitest";
+import { testDb } from "@/db/test-db";
 import type { MirrorChange, MirrorEdit, MirrorSyncRequest, MirrorSyncResponse } from "./contract";
 
 /** The real schema and SQL in a real SQLite, the server as a list of answers. */
 const world = vi.hoisted(() => ({
-  file: "", secret: null as string | null, isPro: true,
+  secret: null as string | null, isPro: true,
   sql: (_: string): string => "",
   requests: [] as MirrorSyncRequest[], sync: vi.fn(), erase: vi.fn(),
 }));
@@ -54,8 +51,7 @@ let milk = "";
 let trip = "";
 let home = "";
 beforeEach(async () => {
-  world.file = path.join(mkdtempSync(path.join(tmpdir(), "kapka-")), "db");
-  world.sql = (sql) => execFileSync("sqlite3", ["-json", world.file], { input: `PRAGMA foreign_keys = ON;\n${sql};`, encoding: "utf8" });
+  world.sql = testDb();
   world.sql(MIGRATIONS.join("\n"));
   Object.assign(world, { secret: null, isPro: true, requests: [] });
   world.sync.mockReset().mockResolvedValue({ changes: [], more: false });

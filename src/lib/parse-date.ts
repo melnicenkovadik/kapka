@@ -64,6 +64,7 @@ export const ORDINAL = `(?:двадцять|двадцать)\\s+(?:${ONES})|${T
 const DAY_WORDS = `(?:двадцять|двадцать|тридцять|тридцать)\\s+(?:${ONES})(?:ь?ого|его)|(?:${TEENS}|тридцят|тридцат|${ONES})(?:ь?ого|его)`;
 /** The same day in the nominative, "сімнадцяте жовтня": only a month proves that it is a day. */
 const DAY_NAMED = `(?:(?:двадцять|двадцать|тридцять|тридцать)\\s+)?(?:${TEENS}|тридцят|тридцат|${ONES})(?:е|є|ое|ье|ьє)`;
+const BIRTHDAY = "день\\s+(?:рождения|народження)";
 /** What is written after the number of a day: "17-те", "17го", "17 те", "3-тє", "17th". */
 const DAY_END = "(?:st|nd|rd|th|\\s?-\\s?[а-яіїєґ]{1,3}|ого|го|те|тє|е|є|\\s(?:го|те|тє|ого))";
 /** Minutes after an hour: "0 0", "00", "нуль нуль", "30", "тридцять", "сорок п'ять". */
@@ -151,6 +152,8 @@ type State = {
   /** "Yesterday", "last Friday": without another day beside it this is a story. */
   isOver: boolean;
   weekday: number | null;
+  /** "Next week" was said and its day is still Monday only because no other was named. */
+  isWeekOnly: boolean;
   /** For a piece that is read on its own: other words of the text name the day or the hour. */
   isDayNamed: boolean;
   isHourNamed: boolean;
@@ -234,6 +237,8 @@ const is24 = (hour: string): boolean => /^(?:0\d|1[3-9]|2\d)$/.test(hour);
 export const HALF = "a\\.?m\\.?|p\\.?m\\.?|ранк[уаоі]|веч[еоі]р[аоіу]?|дня|ноч[іи]|утр[аоіу]";
 /** Words before a clock time. */
 const AT = "(?:at|by|об?|на|до|в|у|к|@)";
+/** Those that stand before other things too: "з Олею", "after work". With minutes, or with a half of the day, the number is an hour, and the word goes away with it. */
+const AROUND = `(?:${AT}|before|after|until|till|from|since|зі?|із|від|після|по|перед|близько|біля|во|со?|от|после|около)`;
 const HOUR_NEXT = `(?:\\d{1,2}(?![\\d/])|(?:${ORDINAL})ь?ій(?![${W}])|(?:${CARDINALS}|${EN_HOURS}|half|quarter|noon|полов|пів|пол)(?![${W}])|пів)`;
 const HOUR_BEFORE = `(?<![${W}])об?\\s+(?:\\d{1,2}(?::\\d{2})?|(?:${ORDINAL})ь?ій(?:\\s+годині)?)`;
 /** What has a number of its own: "кабінет 12 о 9:30" is no twelfth of the month. */
@@ -260,8 +265,8 @@ const PART_WORDS: [string, DayPart][] = [
 ];
 
 const HOUR_WORDS = "(?:hours?|hrs?|годин[уиіаы]?|год|час(?:[ауиі]|ов|ів)?)";
-/** A verb in its plain form, by its ending. */
-export const INFINITIVE = `[а-яіїєґё'-]+(?:ти|тися|тись|ть|ться|чь)(?![${W}])`;
+/** A verb in its plain form, by its ending, and what is asked for: "wake me", "take it". */
+export const INFINITIVE = `(?:[а-яіїєґё'-]+(?:ти|тися|тись|ть|ться|чь)|(?:раз|роз)буди|(?:по|пере)?[дз]звони|позвони|забери|набери|отвези|відвези|принеси|напиши)(?:те)?(?![${W}])`;
 /** "…and a half", "…and twenty minutes". Without the word "minutes" a number counts only before a verb or the end: "in an hour twenty people come". */
 const AND_MINUTES = `(?:\\s+((?:and\\s+a|[зс])\\s+(?:half|половин\\S+))|\\s+((?:and\\s+a|і|й|та|и|з|із|с)\\s+(?:quarter|чверть|чвертю|четверть|четвертью))|(?:,?\\s+(?:and|і|й|та|и))?\\s+(${NUM})\\s+(?:minutes?|mins?|хвилин(?:у|и)?|хв|минут(?:у|ы)?)|\\s+(?:and\\s+|і\\s+|и\\s+)?([1-5]\\d|(?:${TENS}|twenty|thirty|forty|fifty)(?:\\s+(?:п'?ять|пять|five))?|п'?ятнадцять|пятнадцать|fifteen)(?=\\s*(?:$|[,.;!?])|\\s+to\\s|\\s+${INFINITIVE}|\\s+(?!(?:people|men|women|kids|children)(?![a-z])|[a-z-]+s(?![a-z]))[a-z]+))?`;
 const tailMinutes = ([half, quarter, minutes, bare]: (string | undefined)[]): number =>
@@ -285,7 +290,11 @@ const guessEvening = (state: State, text: string): void => {
   // Nobody gets up at half past six in the evening.
   if (state.hour !== null && state.part === null && !state.exactHour && state.hour < 12 && WAKING.test(text)) return void (state.part = "morning");
   // A plane or a train leaves at 5:40 of the morning as often as of the evening.
-  if (state.hour !== null && state.part === null && !state.exactHour && state.hour >= 4 && state.hour <= 6 && LEAVING.test(text)) state.isGuess = true;
+  if (state.hour !== null && state.part === null && !state.exactHour && state.hour >= 4 && state.hour <= 6 && LEAVING.test(text)) {
+    // "Виліт о 6:40" is read from a ticket, and a ticket has 24 hours. "The flight is at 6:40" may be either.
+    if (state.minute !== 0 && /(?:рейс|літак|самол[её]т|виліт|вылет|поїзд|потяг|поезд)/i.test(text)) state.exactHour = true;
+    else state.isGuess = true;
+  }
   if (state.hour === null || state.part !== null || state.exactHour || state.hour < 1 || state.hour > 11) return;
   const isDining = DINING.test(text);
   if (!isDining && !EVENING_PLAN.test(text)) return;
@@ -314,7 +323,7 @@ const dayRule = (body: string, offset: number, part?: DayPart): Rule => ({
 
 /** "В два магазини", "в пять коробок": a number of things, not an hour. */
 const COUNTED = /^\s+(?:[\p{L}'’ʼ-]*(?:ів|їв|ов|ев|ей|их|іх|ых|ок|ек|ах|ях|ам|ям|ами|ями|[иіыая])|раз|лет|мест|місц\p{L}*|рок\p{L}*|сторін\p{L}*|страниц|хвилин|минут|книг|груп|кімнат|комнат|днів|дней)(?![\p{L}'’ʼ-])/iu;
-const NAMED = /^\s+(?:дзвінок|звонок|урок|зустрічі|нарада|вечеря|кава|пара|лекція|лекция|тренировка|встреча|стрижка|репетиція|репетиция)(?![\p{L}'’ʼ-])/iu;
+const NAMED = /^\s+(?:дзвінок|звонок|урок|зустрічі|нарада|вечеря|кава|пара|лекція|лекция|тренировка|встреча|стрижка|репетиція|репетиция|если|якщо|или|або|чи|и|і|\p{L}*(?:буди|бери|вези|неси|веди|звони|купи|пиши|помни|жди))(?![\p{L}'’ʼ-])/iu;
 const isCounted = (next: string): boolean => COUNTED.test(next) && !NAMED.test(next);
 const EN_COUNTED = /^\s+(?:[a-z'-]*[^s\W]s|people|men|women|kids|children|persons?|[a-z'-]+\s+of)(?![a-z])/i;
 /** After "на" and "for", which stand before an hour and before an amount alike: what follows is counted. */
@@ -338,6 +347,9 @@ const hasHeardDay = (text: string): boolean => (text.match(/[а-яіїєґё'-]{
 
 /** "Завтра" with a letter or two misheard: "савтра", "сафтра", "завра". */
 const TOMORROW = "(?:[зс]а[вфу]тр[ао]|завра)";
+
+/** "Next week" by itself, with the word before it. */
+export const NEXT_WEEK = `(?:(?:from|starting|since|by|for)\\s+)?next\\s+week|(?:(?:на|з|із|від|со?|от|до)\\s+)?(?:наступн|${NEXT})[а-яіїєґё]{1,3}\\s+(?:тижн[яіюеи]|тиждень|недел[еюиіяї])|на\\s+${NEXT}[а-яіїєґё]{1,3}\\s+неділ[іиею]`;
 
 /** Order matters: longer and more specific phrases first, each match is cut out of the text. */
 const RULES: Rule[] = [
@@ -410,6 +422,8 @@ const RULES: Rule[] = [
     // "Через день" is "every other day" as often as "in a day".
     if (/^через\s+день$/i.test(m[0])) s.isGuess = true;
   } },
+  // "За тиждень оплатити оренду": in a week or within it, so the person is asked.
+  { pattern: re(`за\\s+тиждень(?=\\s+${INFINITIVE})`), apply: (_, s) => { s.day = addDays(startOfDay(s.now), 7); s.isGuess = true; } },
   { pattern: re(`(?:in|через)\\s+(?:(${NUM})\\s+)?(?:weeks?|тижнів|${WEEK_WORD}|неділ[юіи])`), apply: (m, s) => { s.day = addDays(startOfDay(s.now), 7 * toNumber(m[1])); } },
   { pattern: re(`(?:in|через)\\s+(?:(${NUM})\\s+)?(?:months?|${MONTH_WORD})`), apply: (m, s) => { s.day = addMonths(startOfDay(s.now), toNumber(m[1])); } },
   { pattern: re(`(?:in|через)\\s+(?:(${NUM})\\s+)?(?:years?|рік|роки|років|года|лет)`), apply: (m, s) => { s.day = addMonths(startOfDay(s.now), 12 * toNumber(m[1])); } },
@@ -432,7 +446,7 @@ const RULES: Rule[] = [
     pattern: re("(?:on\\s+|at\\s+)?(?:the\\s+|this\\s+)?weekend|(?:на|у|в)\\s+(?:ці\\s+)?вихідн(?:их|і)|(?:на|в)\\s+(?:эти\\s+)?выходны[ех]"),
     apply: (_, s) => { s.day = nextWeekday(s.now, 6, true); },
   },
-  { pattern: re(`next\\s+week|(?:на\\s+)?(?:наступн|${NEXT})[а-яіїєґё]{1,3}\\s+(?:тижн[яіюеи]|тиждень|недел[еюиіяї])|на\\s+${NEXT}[а-яіїєґё]{1,3}\\s+неділ[іиею]`), apply: (_, s) => { if (s.day === null) s.day = nextWeekday(s.now, 1, false); } },
+  { pattern: re(NEXT_WEEK), apply: (_, s) => { if (s.day === null) { s.day = nextWeekday(nextWeekday(s.now, 1, false), s.weekday ?? 1, true); s.isWeekOnly = s.weekday === null; } } },
   { pattern: re("(?:(?:в|у|на)\\s+)?(?:останній|последний)\\s+день\\s+м[іе]сяц[яа]|(?:on\\s+)?the\\s+last\\s+day\\s+of\\s+the\\s+month"), apply: (_, s) => { if (s.day === null) s.day = new Date(s.now.getFullYear(), s.now.getMonth() + 1, 0); } },
   { pattern: re("next\\s+month|наступного\\s+місяця|в\\s+следующем\\s+месяце"), apply: (_, s) => { if (s.day === null) { const d = addMonths(startOfDay(s.now), 1); d.setDate(1); s.day = d; } } },
 
@@ -470,6 +484,10 @@ const RULES: Rule[] = [
   { pattern: re(`(?:on\\s+|by\\s+)the\\s+(\\d{1,2})(?:st|nd|rd|th)|(?:до\\s+|на\\s+|к\\s+)?(?:(\\d{1,2})(?:${DAY_END}?\\s+числ[ао]|\\s*-?го)|(${DAY_WORDS}|${DAY_NAMED})\\s+числ[ао])|(?:на|до|к)\\s+(\\d{1,2})\\s?-?\\s?(?:те|тє|е|є)(?=\\s*(?:$|[,.;!?])|\\s+${INFINITIVE})`), apply: (m, s) => {
     return setDayOfMonth(s, toNumber(m[1] ?? m[2] ?? m[3] ?? m[4]));
   } },
+  // "Тринадцатого день рождения Маши", "п'ятого подзвонити мамі": such a word alone, before a birthday or something to do. "Спросить у первого" and "с первого раза" are no days.
+  { pattern: re(`(?<=(?:^|[,.;:])\\s*|\\s(?:и|і|й|та|а)\\s+)(${DAY_WORDS})(?=\\s+(?:${INFINITIVE}|${BIRTHDAY}))|(?<=${BIRTHDAY}(?:\\s+[^\\s,.;]+)?\\s+)(${DAY_WORDS})(?=\\s*(?:$|[,.;!?]))`), apply: (m, s) =>
+    // "У травні день народження мами п'ятнадцятого": the month stands apart.
+    s.day === null && !re(ANY_MONTH).test(m.input) && setDayOfMonth(s, toNumber(m[1] ?? m[2])) },
   // "Двадцять восьмого о вісімнадцятій", "the 28th at six": beside an hour it is a day of the month. A bare "28 о 18:00" may be a bus, so the person is asked.
   { pattern: re(`(?:до\\s+|на\\s+|к\\s+|the\\s+|(кожного\\s+|каждого\\s+|every\\s+))?(?:(?:(${DAY_WORDS})|(\\d{1,2})(?:st|nd|rd|th)|(${EN_DAY}))(?=\\s+(?:at|об?|в|у)\\s+${HOUR_NEXT})|(\\d{1,2})(?=\\s+(?:at|об?)\\s+${HOUR_NEXT})${NOT_NUMBERED}${ALONE})|(?<=${HOUR_BEFORE}\\s+)(${DAY_WORDS})(?=\\s*(?:$|[,.;!?]))`), apply: (m, s) => {
     // "Завтра о десятій": another word has named the day already.
@@ -489,6 +507,12 @@ const RULES: Rule[] = [
   {
     pattern: re(`(?:on\\s+|by\\s+|from\\s+|since\\s+|until\\s+|till\\s+|this\\s+|у\\s+|во?\\s+|на\\s+|до\\s+|з\\s+|із\\s+|со?\\s+|від\\s+|от\\s+|ко?\\s+|цю\\s+|цього\\s+|цієї\\s+|эту\\s+|этот\\s+)*(${ANY_WEEKDAY})`),
     apply: (m, s) => {
+      // "Next week on Wednesday", "у середу наступного тижня": one day, said in two pieces.
+      if (s.isWeekOnly && s.day !== null) {
+        s.day = nextWeekday(s.day, weekdayOf(m[1] ?? ""), true);
+        s.isWeekOnly = false;
+        return;
+      }
       // "In a week on Tuesday", "Tuesday the 5th" when the 5th is a Monday: two days, and one of them is not meant.
       if (s.day !== null && s.day.getDay() !== weekdayOf(m[1] ?? "")) s.isGuess = true;
       if (s.day !== null || s.weekday !== null) return false;
@@ -539,7 +563,7 @@ const RULES: Rule[] = [
   // "Купити за 10 другу книжку" is a price.
   { pattern: re(`(?:за|без)\\s+(чверт[ьі]|четверти|(?:двадцати|двадцяти)\\s+п'?яти|десяти|п'?ятнадцат[иі]|п'?ятнадцяти|двадцати|двадцяти|п'?яти|${STEPS})\\s+(?:хвилин[аиу]?\\s+|минут[аыу]?\\s+)?(?:(${ORDINAL})[аяу]|до\\s+(${ORDINAL})(?:ої|ьої)|(${CARDINALS})|(?<=без\\s.{1,30}|за\\s+чверть\\s+)(\\d{1,2})(?![\\d:.]))(?:\\s+(${HALF}))?`), apply: (m, s) =>
     /^за\s+(?:\d+\s+\S+|\S+\s+\S+у)$/i.test(m[0]) && isFirstThing(m, m[2]) ? false : setTime(s, hourBefore(toNumber(m[2] ?? m[3] ?? m[4] ?? m[5])), 60 - (/^ч/i.test(m[1] ?? "") ? 15 : toNumber(m[1])), m[6]) },
-  { pattern: re(`(?:${AT}\\s*)?(\\d{1,2})[:.](\\d{2})(?:\\s*(${HALF}))?`), apply: (m, s) => {
+  { pattern: re(`(?:${AROUND}\\s*)?(\\d{1,2})[:.](\\d{2})(?:\\s*(${HALF}))?`), apply: (m, s) => {
     const done = setTime(s, Number(m[1]), Number(m[2]), m[3]);
     if (done) s.isBare = false;
     if (done && m[3] === undefined && is24(m[1] ?? "")) s.exactHour = true;
@@ -547,31 +571,31 @@ const RULES: Rule[] = [
   } },
   { pattern: re(`(?:${AT}\\s*)?(\\d{1,2})\\s+(?:год\\S*|час(?:ов|ів|а)?)\\s+(\\d{1,2})\\s+(?:хв\\S*|минут\\S*)(?:\\s+(${HALF}))?`), apply: (m, s) => setTime(s, Number(m[1]), Number(m[2]), m[3]) },
   { pattern: re(`(?:at|об?|в)\\s+(\\d{1,2})\\s+(${MINUTES})(?:\\s+(${HALF}))?`), apply: (m, s) => setTime(s, Number(m[1]), toMinutes(m[2]), m[3]) },
-  { pattern: re(`(?:${AT}\\s*)?(\\d{1,2})(?:\\s*-?\\s*(?:й|ій|тій|мій))?(?:\\s+годині|\\s+години|\\s+годину|\\s+час(?:ов|ів|а)?)?\\s*(${HALF})`), apply: (m, s) => setTime(s, Number(m[1]), 0, m[2]) },
-  { pattern: re(`(${EN_HOURS})(?:\\s+(${EN_MINUTES}))?\\s+(am|pm|a\\.m\\.|p\\.m\\.)`), apply: (m, s) => setTime(s, toNumber(m[1]), m[2] === undefined ? 0 : toEnMinutes(m[2]), m[3]) },
-  { pattern: re(`(\\d{1,2}|${EN_HOURS})\\s+o'?clock`), apply: (m, s) => setTime(s, toNumber(m[1]), 0) },
+  { pattern: re(`(?:${AROUND}\\s*)?(\\d{1,2})(?:\\s*-?\\s*(?:й|ій|тій|мій))?(?:\\s+годині|\\s+години|\\s+годину|\\s+час(?:ов|ів|а)?)?\\s*(${HALF})`), apply: (m, s) => setTime(s, Number(m[1]), 0, m[2]) },
+  { pattern: re(`(?:(?:at|by)\\s+)?(${EN_HOURS})(?:\\s+(${EN_MINUTES}))?\\s+(am|pm|a\\.m\\.|p\\.m\\.)`), apply: (m, s) => setTime(s, toNumber(m[1]), m[2] === undefined ? 0 : toEnMinutes(m[2]), m[3]) },
+  { pattern: re(`(?:${AT}\\s*)?(\\d{1,2}|${EN_HOURS})\\s+o'?clock`), apply: (m, s) => setTime(s, toNumber(m[1]), 0) },
   { pattern: re(`(?:at|об?)\\s+(\\d{1,2})(?:\\s*-?(?:й|ій))?(?:\\s+год(?:ині|ину|ини|\\.)?)?`), apply: (m, s) => setTime(s, Number(m[1]), 0) },
   { pattern: re(`на\\s+(\\d{1,2})(?:-?(?:у|ту|му))?\\s+(?:годину|год)`), apply: (m, s) => setTime(s, Number(m[1]), 0) },
   { pattern: re(`after\\s+(${EN_HOURS}|\\d{1,2})(?!\\s+(?:minutes?|hours?|days?|weeks?|months?|years?|of|people|times?))(?:\\s+(${HALF}))?`), apply: (m, s) => setTime(s, toNumber(m[1]), 0, m[2]) },
   { pattern: re(`at\\s+(${EN_HOURS})(?:\\s+(${EN_MINUTES}))?(?:\\s+(${HALF}))?`), apply: (m, s) => setTime(s, toNumber(m[1]), m[2] === undefined ? 0 : toEnMinutes(m[2]), m[3]) },
-  { pattern: re(`(?:об?|на|до|після)\\s+(${ORDINAL})(?:ій|і|ї|ьій|у|ю|ьої|ої)(?:\\s+годин[іиу])?(?:\\s+(${MINUTES}))?(?:\\s+хвилин)?(?:\\s+(${HALF}))?`), apply: (m, s) => {
+  { pattern: re(`(?:об?|на|до|після|зі?|із|від|перед)\\s+(${ORDINAL})(?:ій|і|ї|ьій|у|ю|ьої|ої)(?:\\s+годин[іиу])?(?:\\s+(${MINUTES}))?(?:\\s+хвилин)?(?:\\s+(${HALF}))?`), apply: (m, s) => {
     // "До першої зустрічі", "на другу спробу": without "о" an hour is proved by a word that belongs to it, or by what follows: a verb, a place, the end.
     const isProved = /^об?\s/i.test(m[0]) || m[2] !== undefined || m[3] !== undefined || /годин/i.test(m[0]);
     if (!isProved && (/\s(?:перш|друг)/i.test(m[0]) || !AFTER_HOUR.test(m.input.slice(m.index + m[0].length)))) return false;
     return setTime(s, toNumber(m[1]), toMinutes(m[2]), m[3]);
   } },
   // "К девяти приехать"
-  { pattern: re(`к\\s+(дву[мх]|тр[её][мх]|четыр[её][мх]|(?:пят|шест|сем|восьм|девят|десят|одиннадцат|двенадцат)и)(?:\\s+часам)?(?:\\s+(${HALF}))?`), apply: (m, s) =>
+  { pattern: re(`(?:к|со?|от|до|после)\\s+(дву[мх]|тр[её][мх]|четыр[её][мх]|(?:пят|шест|сем|восьм|девят|десят|одиннадцат|двенадцат)и)(?:\\s+часам)?(?:\\s+(${HALF}))?`), apply: (m, s) =>
     (/час/i.test(m[0]) || m[2] !== undefined || AFTER_HOUR.test(m.input.slice(m.index + m[0].length)) ? setTime(s, /^дву/i.test(m[1] ?? "") ? 2 : toNumber(m[1]), 0, m[2]) : false) },
   { pattern: re(`во?\\s+((?:двадцать|двадцять)\\s+(?:один|два|дві|три))(?:\\s+(${MINUTES}))?`), apply: (m, s) => setTime(s, toNumber(m[1]), toMinutes(m[2])) },
   // Russian "в шесть" and "в 7" may also count things ("в три магазина"), so an hour, a part of the day, a verb or the end has to follow.
-  { pattern: re(`(?:во?|к)\\s+(${CARDINALS}|\\d{1,2})(?:(?:\\s+час(?:ов|ів|а|ам)?)?\\s+(${MINUTES})(?:\\s+минут)?(?:\\s+(${HALF}))?|\\s+час(?:ов|ів|а|ам)?(?:\\s+(${HALF}))?|\\s+(${HALF})|(?=\\s*(?:$|[,.;!?])|\\s+[а-яіїєґ'-]+(?:ть|ться|ти|тися|тись|чь)(?![${W}])))`), apply: (m, s) =>
+  { pattern: re(`(?:во?|к)\\s+(${CARDINALS}|\\d{1,2})(?:(?:\\s+час(?:ов|ів|а|ам)?)?\\s+(${MINUTES})(?:\\s+минут)?(?:\\s+(${HALF}))?|\\s+час(?:ов|ів|а|ам)?(?:\\s+(${HALF}))?|\\s+(${HALF})|(?=\\s*(?:$|[,.;!?])|\\s+${INFINITIVE}))`), apply: (m, s) =>
     setTime(s, toNumber(m[1]), toMinutes(m[2]), m[3] ?? m[4] ?? m[5]) },
   { pattern: re(`на\\s+(${CARDINALS}|\\d{1,2})\\s+(${HALF})`), apply: (m, s) => setTime(s, toNumber(m[1]), 0, m[2]) },
   // Right after a day ("в среду в пять собрание") the number is an hour; the day is spaces by now.
   { pattern: new RegExp(`(?<=\\s{3,}(?:,\\s*)?)[ву]\\s+(${CARDINALS}|\\d{1,2})(?![${W}])(?!\\s+(?:раз|рок|год|дн|місц|мест|магаз|[зс]\\s+половин))`, "i"), apply: (m, s) => setTime(s, toNumber(m[1]), 0) },
   // "На завтра на 16 подзвонити", "tomorrow for 4 to call", "завтра до 12 здати звіт". Before a thing it may be an hour or an amount.
-  { pattern: new RegExp(`(?<=\\s{3,})(?:на|for|до|після|после|by)\\s+(\\d{1,2})(?![${W}:/-]|[.]\\d)`, "i"), apply: (m, s) => {
+  { pattern: new RegExp(`(?<=\\s{3,})(?:на|for|до|після|после|by|з|с|from)\\s+(\\d{1,2})(?![${W}:/-]|[.]\\d)`, "i"), apply: (m, s) => {
     const next = m.input.slice(m.index + m[0].length);
     if (isAmount(next) || !setTime(s, Number(m[1]), 0)) return false;
     s.isGuess = !/^\s*(?:$|[,.;!?]|to\s|\s{3,})/i.test(next) && !AFTER_HOUR.test(next);
@@ -713,7 +737,7 @@ export const isOnlyDate = (name: string, now: Date): boolean => parseDate(name, 
 /** `hasTime`: a clock time or a part of the day. `hasHour`: a clock time. */
 export type DateSpan = { from: number; to: number; hasDay: boolean; hasTime: boolean; hasHour: boolean };
 const freshState = (now: Date): State => ({
-  now, day: null, moment: null, hour: null, minute: 0, exactHour: false, part: null, repeat: null, saidToday: false, isOver: false, weekday: null, isDayNamed: false, isHourNamed: false, isBare: false, isGuess: false,
+  now, day: null, moment: null, hour: null, minute: 0, exactHour: false, part: null, repeat: null, saidToday: false, isOver: false, weekday: null, isWeekOnly: false, isDayNamed: false, isHourNamed: false, isBare: false, isGuess: false,
 });
 /** "Only tomorrow", "already on Friday": the word is about the day, so it goes with it. "Not only tomorrow" stays whole. */
 const ABOUT_DAY = new RegExp(`(?<!(?:не|not)\\s+)${L}(?:тільки|лише|вже|уже|аж|только|лишь|only|already|just)\\s+$`, "i");

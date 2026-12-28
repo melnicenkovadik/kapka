@@ -41,7 +41,8 @@ export const useTranslation = (text: string) => {
     const done = (value: Translation) => { if (!controller.signal.aborted) setAnswer({ key, result: value }); };
     activeModel().then(async (model) => {
       if (model === null) return done({ status: "unavailable" });
-      done({ status: "ready", engine: model.engine, text: await model.edit({ text, action: "translate", locale: lang, targetLocale: target }, { signal: controller.signal }) });
+      const said = await model.edit({ text, action: "translate", locale: lang, targetLocale: target }, { signal: controller.signal });
+      done({ status: "ready", engine: model.engine, text: said });
     }).catch((error: unknown) => done({ status: "failed", problem: problemOf(error) }));
     return () => controller.abort();
   }, [attempt.byAi, key, lang, target, text]);

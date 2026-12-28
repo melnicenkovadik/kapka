@@ -4,7 +4,7 @@ import { useLive, write } from "@/db/client";
 import { listFolders } from "@/db/folders";
 import { kvDelete, kvGet, kvSet } from "@/db/kv";
 import { noteChanges, undoBatch, undoNoteChange, type NoteChange } from "@/db/mirror";
-import { getNote, listImages, listNotes, listTags, updateNote, type Note } from "@/db/notes";
+import { countLoose, getNote, listImages, listNotes, listTags, updateNote, type Note } from "@/db/notes";
 import { aboutLine, getSettings } from "@/db/settings";
 import { MORE_FOLDERS, STARTING_FOLDERS } from "@/features/default-folders";
 import { i18n, speechLocale } from "@/i18n";
@@ -79,7 +79,7 @@ export const startTidy = async (): Promise<void> => {
   let isHeld = false;
   let problem: AiProblem | null = null;
   try {
-    const model = await activeModel();
+    const model = await activeModel({ isForMany: true });
     if (model === null) {
       // The key is gone from the keychain (a new phone, a restored copy). Without this it would say that everything is in place.
       problem = "invalid_key";
@@ -186,13 +186,13 @@ const finish = (run: Run, problem: AiProblem | null): void =>
     const isStopped = problem === null && run.left.length > 0;
     const last: LastTidy = {
       batchId, count: batchId === null ? 0 : noteChanges(batchId).length, tags: [...new Set(plan.changes.flatMap(({ tags }) => tags))], seen: run.seen, done: run.total - run.left.length, total: run.total,
-      missed: run.missed + (problem === null ? 0 : run.left.length), problem, isStopped,
+      missed: run.missed + (problem === null ? 0 : run.left.length), problem, isStopped, at: Date.now(),
     };
     kvDelete(RUN);
     kvSet(LAST, JSON.stringify(last));
     if (isOnScreen()) return;
     const { t } = i18n();
-    void notifyNow(t("tidyDone"), last.count > 0 ? t("notesChanged", { n: last.count }) : isAllInPlace(last) ? t("allInPlace") : t("notSorted", { n: last.missed }));
+    void notifyNow(t("tidyDone"), last.count > 0 ? t("notesChanged", { n: last.count }) : isAllInPlace(last) ? t(countLoose() > 0 ? "nothingYet" : "allInPlace") : t("notSorted", { n: last.missed }));
   });
 const actionsOf = ({ folders, changes, texts }: TidyPlan): Action[] => [
   ...folders.filter(({ isNew }) => isNew).map(({ id, name, icon, color }): Action => ({ type: "add_folder", folderId: id, name, icon, color })),
@@ -202,7 +202,7 @@ const actionsOf = ({ folders, changes, texts }: TidyPlan): Action[] => [
 
 const LAST = "lastTidy";
 /** What the last one came to. `missed`: notes that got no answer. `isStopped`: by the person, `done` of `total`. */
-export type LastTidy = { batchId: string | null; count: number; tags: string[]; seen: number; done: number; total: number; missed: number; problem: AiProblem | null; isStopped: boolean; /** Made by a request about all notes: it may be plans or Trash, so there may be no folders to show. */ isAsked?: boolean };
+export type LastTidy = { batchId: string | null; count: number; tags: string[]; seen: number; done: number; total: number; missed: number; problem: AiProblem | null; isStopped: boolean; /** Made by a request about all notes: it may be plans or Trash, so there may be no folders to show. */ isAsked?: boolean; /** When it ended. */ at?: number };
 /** "Nothing to change" and "it did not work" are never the same words. */
 export const isAllInPlace = ({ count, missed, problem, isStopped }: LastTidy): boolean => count === 0 && missed === 0 && problem === null && !isStopped;
 const readLast = (): LastTidy | null => {
@@ -212,7 +212,7 @@ const readLast = (): LastTidy | null => {
 };
 export const useLastTidy = (): LastTidy | null => useLive(readLast);
 /** Another way to sort many notes ends with the same row. */
-export const rememberTidy = (last: LastTidy): void => write(() => kvSet(LAST, JSON.stringify(last)));
+export const rememberTidy = (last: LastTidy): void => write(() => kvSet(LAST, JSON.stringify({ ...last, at: Date.now() })));
 export const forgetLastTidy = (): void => write(() => kvDelete(LAST));
 export const undoTidy = ({ batchId }: LastTidy): { left: number } => { const result = batchId === null ? { left: 0 } : undoBatch(batchId); forgetLastTidy(); return result; };
 /** One note goes back, the others stay. */

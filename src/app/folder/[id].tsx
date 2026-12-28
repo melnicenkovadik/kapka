@@ -5,6 +5,7 @@ import { getFolder } from "@/db/folders";
 import { listNotes } from "@/db/notes";
 import { PageBars } from "@/features/bars";
 import { NoteList } from "@/features/note-list";
+import { Sorting } from "@/features/sorting";
 import { useI18n } from "@/i18n";
 import { Empty, IconButton, Screen, Tint, TopBar } from "@/ui/kit";
 import type { IconName } from "@/ui/text";
@@ -25,7 +26,7 @@ export default function FolderScreen() {
           <IconButton icon="plus" label={t("newTextNote")} onPress={write} />
         </>
       )} />
-      <NoteList hideFolder notes={notes} empty={<Empty title={t("folderEmpty")} action={t("newTextNote")} onAction={write} />} />
+      <NoteList hideFolder notes={notes} header={isLoose ? <Sorting /> : undefined} empty={<Empty title={t("folderEmpty")} action={t("newTextNote")} onAction={write} />} />
       <PageBars active="folders" />
     </Screen>
   );

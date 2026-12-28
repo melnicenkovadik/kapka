@@ -91,6 +91,27 @@ export const hearDraft = async (draftId: string): Promise<string | null> => {
   return said;
 };
 
+/** Longer sound is read after saving: the person is waiting to speak on. */
+const REREAD_MAX = 60_000;
+const REREAD_WAIT = 10_000;
+/** All that was said into a draft so far, in another language. Null: not now, it is read when the note is saved. */
+export const readAgain = async (draftId: string, locale: string): Promise<string | null> => {
+  const { bytes, durationMs } = readDraft(draftId);
+  const sound = joinWav(bytes) ?? bytes[0];
+  if (sound === undefined || durationMs > REREAD_MAX) return null;
+  const file = writeMedia(sound, "wav");
+  try {
+    const read = readSound(mediaUri(file), locale).then((text) => text.trim());
+    // Nothing is recorded meanwhile, so a recogniser that hangs must not keep the person waiting.
+    return await Promise.race([read, new Promise<null>((resolve) => { setTimeout(() => resolve(null), REREAD_WAIT); })]);
+  } catch (error) {
+    console.warn("read again", error);
+    return null;
+  } finally {
+    deleteMedia([file]);
+  }
+};
+
 /** Shorter than this and without a word in it a recording is only the way to the text page. */
 const SLIP = 2000;
 
@@ -137,15 +158,15 @@ const readWithAny = async ([engine, ...rest]: SpeechEngine[], read: (engine: Spe
   }
 };
 
+/** The others when the first one cannot: a missing language must not leave a note without text. */
+const readSound = async (uri: string, locale: string): Promise<string> =>
+  readWithAny((await isScripted()) ? [demoSpeech] : speechOrder(locale), (engine) => engine.transcribeFile(uri, locale));
+
 /** Reads the saved sound again. False when the person changed the text meanwhile: it stays, and the words wait in `rawText`. Rejects with a reason the screen can show. */
 export const transcribeNote = async (id: string): Promise<boolean> => {
   const note = getNote(id);
   if (note === null || note.audioFile === null) return true;
-  const uri = mediaUri(note.audioFile);
-  const read = (engine: SpeechEngine) => engine.transcribeFile(uri, speechLocale());
-  // The others when the first one cannot: a missing language must not leave a note without text.
-  const engines = (await isScripted()) ? [demoSpeech] : speechOrder(speechLocale());
-  const text = (await readWithAny(engines, read)).trim();
+  const text = (await readSound(mediaUri(note.audioFile), speechLocale())).trim();
   if (text === "") throw new SilentRecording();
   const body = getNote(id)?.body ?? "";
   // What was written beside the words of the recording belongs to the note as well as they do.

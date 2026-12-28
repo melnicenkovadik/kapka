@@ -39,11 +39,13 @@ const storeUser = async (): Promise<Record<string, string>> => {
   return isPro() ? { "x-kapka-rc-user": "tester" } : {};
 };
 
+/** Only slows down a flood of requests. WHY not `deviceId`: a number that stays the same would be one more thing known about the person. */
+const runId = randomUUID();
 /** For the bridge, see `bridge.ts`: the purchase as Apple signed it says who may ask. Null when there is no purchase to show. */
 export const bridgeHeaders = async (): Promise<Record<string, string> | null> => {
-  if (!HAS_STORE) return { "x-kapka-device": deviceId(), ...(await storeUser()) };
+  if (!HAS_STORE) return { "x-kapka-device": runId, ...(await storeUser()) };
   const proof = (await kapkaNative?.purchaseProof()) ?? null;
-  return proof === null ? null : { "x-kapka-device": deviceId(), "x-kapka-purchase": proof };
+  return proof === null ? null : { "x-kapka-device": runId, "x-kapka-purchase": proof };
 };
 
 const call = async <T>(path: string, schema: z.ZodType<T>, { method, locale, body, timeoutMs = 15_000, noteId, signal, mirror }: Request): Promise<T> => {

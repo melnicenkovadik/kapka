@@ -112,3 +112,45 @@ it("on a Friday, \"tomorrow and on Friday\" is the next one, whether a model has
   expect(friday("Подзвонити мамі завтра о десятій. Зустріч з лікарем у п'ятницю о 15.")).toEqual(next);
   expect(friday("Зустріч з лікарем у п'ятницю о 15. Подзвонити мамі завтра о десятій.")).toEqual(["2026-12-25T15:00", "2026-12-26T10:00"]);
 });
+
+describe("next week and its day, said in two pieces", () => {
+  // Monday, 28 December 2026: the next week begins on 4 January.
+  const plans = (text: string, locale: string) => structureText({ text, locale, now: new Date(2026, 11, 28, 10, 57), timezone: "Europe/Rome", source: "voice", folders: [] }).items
+    .map(({ title, dueAt, allDay, isDoubtful }) => `${isDoubtful === true ? "? " : ""}${title} | ${dueAt?.slice(5, allDay ? 10 : 16)}`);
+  it("reads what was said to the phone", () =>
+    expect(plans("Buy milk tomorrow morning. Buy bread tomorrow after dinner, and have an interview with Acme next week on Wednesday at 7 o’clock.", "en")).toEqual(["Buy milk | 12-29T09:00", "Buy bread after dinner | 12-29", "Interview with Acme | 01-06T07:00"]));
+  it.each([
+    ["en", "Interview on Wednesday next week at 7 pm", ["Interview | 01-06T19:00"]], ["en", "Next week, on Friday, call the bank", ["Call the bank | 01-08"]], ["en", "Next week on Monday call mum", ["Call mum | 01-04"]], ["en", "Call mum next week", ["Call mum | 01-04"]],
+    ["uk", "Співбесіда наступного тижня в середу о 19:00", ["Співбесіда | 01-06T19:00"]], ["uk", "Співбесіда в середу на наступному тижні о 19:00", ["Співбесіда | 01-06T19:00"]], ["uk", "У неділю наступного тижня день народження мами", ["День народження мами | 01-10"]],
+    ["ru", "Собеседование на следующей неделе в среду в 19:00", ["Собеседование | 01-06T19:00"]], ["ru", "Планёрка со следующей недели в 9", ["Планёрка | 01-04T09:00"]],
+    ["it", "Colloquio la prossima settimana mercoledì alle 19", ["Colloquio | 01-06T19:00"]], ["es", "Entrevista el miércoles de la próxima semana a las 19:00", ["Entrevista | 01-06T19:00"]],
+    ["fr", "Entretien la semaine prochaine mercredi à 19h", ["Entretien | 01-06T19:00"]], ["de", "Gespräch nächste Woche am Mittwoch um 19 Uhr", ["Gespräch | 01-06T19:00"]],
+  ])("%s: %s", (locale, text, wanted) => expect(plans(text, locale)).toEqual(wanted));
+  it.each([
+    ["en", "Next week on Wednesday at 10 dentist, on Friday at 12 lawyer", ["Dentist", "Lawyer"]], ["uk", "Наступного тижня в середу о 10 стоматолог. У п'ятницю о 12 юрист", ["Стоматолог", "Юрист"]], ["ru", "На следующей неделе в среду в 10 стоматолог, в пятницу в 12 юрист", ["Стоматолог", "Юрист"]],
+    ["it", "La prossima settimana mercoledì alle 10 dentista, venerdì alle 12 avvocato", ["Dentista", "Avvocato"]], ["es", "La próxima semana el miércoles a las 10 dentista, el viernes a las 12 abogado", ["Dentista", "Abogado"]],
+    ["fr", "La semaine prochaine mercredi à 10h dentiste, vendredi à 12h avocat", ["Dentiste", "Avocat"]], ["de", "Nächste Woche am Mittwoch um 10 Zahnarzt, am Freitag um 12 Anwalt", ["Zahnarzt", "Anwalt"]],
+  ])("%s: the week is said once for both days: %s", (locale, text, [first, second]) => expect(plans(text, locale)).toEqual([`${first} | 01-06T10:00`, `${second} | 01-08T12:00`]));
+  it("leaves the nearest day where the week was about something else", () => expect(plans("Meeting next week, and on Wednesday pay the rent", "en")).toEqual(["Meeting | 01-04", "Pay the rent | 12-30"]));
+  it("takes \"at\" away with \"7 o'clock\"", () => expect(plans("Interview tomorrow at 7 o'clock. Call Ann tomorrow at 8 o'clock about the trip.", "en")).toEqual(["Interview | 12-29T07:00", "Call Ann about the trip | 12-29T08:00"]));
+});
+
+describe("a thing to do ahead of the plan that was just named", () => {
+  const plans = (text: string, locale: string) => structureText({ text, locale, now: new Date(2026, 11, 28, 11, 4), timezone: "Europe/Rome", source: "voice", folders: [] }).items
+    .map(({ title, dueAt, allDay, isDoubtful }) => `${isDoubtful === true ? "? " : ""}${title} | ${dueAt === null ? "-" : dueAt.slice(5, allDay ? 10 : 16)}`);
+  it("reads what was said to the phone", () =>
+    expect(plans("Завтра мне напомнит завести Анну на работу в час дня. Также напомни мне вечером в 6 часов завтра помыть полы. Послезавтра у меня интервью важное. Перед интервью напомни мне подготовиться за полчаса до него.", "ru"))
+      .toEqual(["Завести Анну на работу | 12-29T13:00", "Помыть полы | 12-29T18:00", "Интервью важное | 12-30", "? Подготовиться | 12-30"]));
+  it.each([
+    ["ru", "Послезавтра в 15:00 интервью, напомни мне подготовиться за полчаса до него", ["Интервью | 12-30T15:00", "Подготовиться | 12-30T14:30"]],
+    ["uk", "Післязавтра в мене важлива співбесіда о 15:00. Перед співбесідою нагадай мені підготуватися за пів години до неї.", ["Важлива співбесіда | 12-30T15:00", "Підготуватися | 12-30T14:30"]],
+    ["en", "The day after tomorrow I have an important interview at 3 pm. Before the interview remind me to prepare half an hour before it.", ["Important interview | 12-30T15:00", "Prepare | 12-30T14:30"]],
+    ["it", "Dopodomani ho un colloquio alle 15. Ricordami di prepararmi mezz'ora prima.", ["Colloquio | 12-30T15:00", "Prepararmi | 12-30T14:30"]],
+    ["es", "Pasado mañana tengo una entrevista a las 15. Recuérdame prepararme media hora antes.", ["Entrevista | 12-30T15:00", "Prepararme | 12-30T14:30"]],
+    ["fr", "Après-demain j'ai un entretien à 15h. Rappelle-moi de me préparer une demi-heure avant.", ["Entretien | 12-30T15:00", "Me préparer | 12-30T14:30"]],
+    ["ru", "Завтра в 14 напомни распечатать отчёт за час до встречи", ["? Распечатать отчёт за час до встречи | 12-29T14:00"]],
+  ])("%s: %s", (locale, text, wanted) => expect(plans(text, locale)).toEqual(wanted));
+  it.each([
+    ["ru", "Завтра мне напомни купить хлеб", ["Купить хлеб | 12-29"]], ["uk", "Завтра мені нагадай завезти Анну о 13:00", ["Завезти Анну | 12-29T13:00"]], ["ru", "Оля мне напомнит купить хлеб завтра", ["? Оля мне напомнит купить хлеб | 12-29"]],
+  ])("%s, the person stands before the order: %s", (locale, text, wanted) => expect(plans(text, locale)).toEqual(wanted));
+});

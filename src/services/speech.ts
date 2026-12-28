@@ -6,7 +6,8 @@ import { randomUUID } from "expo-crypto";
 import { ExpoSpeechRecognitionModule } from "expo-speech-recognition";
 import { Platform } from "react-native";
 import { appleMayHear, getSettings } from "@/db/settings";
-import { curlApostrophes, joinSpeech } from "@/lib/speech-text";
+import { asSaid, curlApostrophes, joinSpeech } from "@/lib/speech-text";
+import { showLiveText } from "./live-speech";
 import { canPhoneHear, speechModelUri } from "./phone-speech";
 
 export type SpeechProblem = "permission" | "unavailable" | "failed";
@@ -53,7 +54,10 @@ const hints = (): string[] => {
   return [...new Set([...words, ...(about.match(/(?<=[^.!?\s]\s+)\p{Lu}[\p{L}'’-]+/gu) ?? [])])].slice(0, 100);
 };
 
+/** Ends the reading of a file by Apple's recogniser, if there is one. */
+let stopFile: (() => Promise<void>) | null = null;
 const startSystem = async (options: SpeechOptions): Promise<SpeechSession> => {
+  await stopFile?.();
   const requiresOnDeviceRecognition = hearsInside(options.locale);
   let settled = "";
   let live = "";
@@ -122,7 +126,7 @@ const WAV: RecordingOptions = {
   web: {},
 };
 
-/** Sound without live text: for the engine that reads files and whenever live recognition is missing. */
+/** Only the sound: the text comes from the file, see `phoneSpeech`. */
 const startSoundOnly = async (options: SpeechOptions): Promise<SpeechSession> => {
   if (!(await requestRecordingPermissionsAsync()).granted) {
     options.onProblem("permission");
@@ -150,10 +154,29 @@ const systemFile = async (uri: string, locale: string): Promise<string> => {
   const permission = await ExpoSpeechRecognitionModule.requestSpeechRecognizerPermissionsAsync();
   if (!permission.granted) throw new Error("permission");
   const requiresOnDeviceRecognition = hearsInside(locale);
+  // WHY: there is one recogniser for the whole app, and all who listen to it get every word. A file that was still being read took the words of the next recording for its own.
+  await stopFile?.();
   return new Promise((resolve, reject) => {
     let text = "";
     let live = "";
     let failure: Error | null = null;
+    let release: (() => void) | null = null;
+    const finish = () => {
+      subscriptions.forEach((subscription) => subscription.remove());
+      if (stopFile === stop) stopFile = null;
+      const result = joinSpeech(text, live);
+      // Half of a recording is not its text: whoever asked tries again later.
+      if (release !== null) reject(new Error("The recogniser was needed for something else"));
+      else if (failure !== null && result === "") reject(failure);
+      else resolve(result);
+      release?.();
+    };
+    const stop = async () => {
+      const done = new Promise<void>((resolveDone) => { release = resolveDone; });
+      ExpoSpeechRecognitionModule.abort();
+      await Promise.race([done, wait(1000)]);
+      if (stopFile === stop) finish();
+    };
     const subscriptions = [
       ExpoSpeechRecognitionModule.addListener("result", (event) => {
         const part = event.results[0]?.transcript ?? "";
@@ -165,13 +188,9 @@ const systemFile = async (uri: string, locale: string): Promise<string> => {
       ExpoSpeechRecognitionModule.addListener("error", (event) => {
         if (event.error !== "no-speech") failure = new Error(event.message === "" ? event.error : event.message);
       }),
-      ExpoSpeechRecognitionModule.addListener("end", () => {
-        subscriptions.forEach((subscription) => subscription.remove());
-        const result = joinSpeech(text, live);
-        if (failure !== null && result === "") reject(failure);
-        else resolve(result);
-      }),
+      ExpoSpeechRecognitionModule.addListener("end", finish),
     ];
+    stopFile = stop;
     ExpoSpeechRecognitionModule.start({ lang: locale, interimResults: true, continuous: true, addsPunctuation: true, requiresOnDeviceRecognition, contextualStrings: hints(), audioSource: { uri } });
   });
 };
@@ -183,15 +202,19 @@ export const systemSpeech: SpeechEngine = {
   transcribeFile: systemFile,
 };
 /** Telegram's tinyasr inside the phone: no network and no Apple servers. */
-// TODO[ASR-LIVE]: the module can show words while the person speaks (startStream, feed); it needs sound from the microphone in pieces, which expo-audio does not give yet.
 export const phoneSpeech: SpeechEngine = {
   id: "phone",
   isAvailable: async () => (await requestRecordingPermissionsAsync()).granted,
-  start: startSoundOnly,
+  start: async (options) => {
+    let live: { end: () => void } | null = null;
+    const sound = await startSoundOnly({ ...options, onTake: (uri) => { options.onTake(uri); live = showLiveText(uri, options.locale, options.onText); } });
+    const ended = <T>(result: Promise<T>): Promise<T> => { live?.end(); return result; };
+    return { stop: () => ended(sound.stop()), cancel: () => ended(sound.cancel()) };
+  },
   transcribeFile: async (uri, locale) => {
     if (kapkaAsr === null) throw new Error("No speech engine in this build");
     try {
-      return curlApostrophes((await kapkaAsr.transcribeFile(speechModelUri(), uri, { language: locale, mayDiffer: getSettings().speechLocale === null })).text);
+      return asSaid((await kapkaAsr.transcribeFile(speechModelUri(), uri, { language: locale, mayDiffer: getSettings().speechLocale === null })).text);
     } catch (error) {
       if (asrErrorCode(error) === "ERR_ASR_NO_SPEECH") return "";
       throw error;
@@ -244,7 +267,7 @@ export const speechOrder = (locale: string): SpeechEngine[] => {
   return getSettings().speechEngine !== "phone" && hearsInside(locale) ? [systemSpeech, phoneSpeech] : [phoneSpeech, systemSpeech];
 };
 
-export type PickedSpeech = { engine: SpeechEngine; /** Sound only: the text comes after saving, or not at all. */ live: boolean };
+export type PickedSpeech = { engine: SpeechEngine; /** False: the words on the screen are a draft, and the text is read from the sound after saving, or not at all. */ live: boolean };
 export const pickSpeech = async (locale: string): Promise<PickedSpeech> => {
   const { filming, speechEngine } = getSettings();
   const forced = (await isScripted()) || (filming && (await isSimulator()));

@@ -37,9 +37,9 @@ const lengthIn = (text: string): { minutes: number | null; rest: string } => {
   return { minutes: Math.round(minutes), rest: `${text.slice(0, match.index)} ${text.slice(match.index + match[0].length)}`.replace(/\s{2,}/g, " ").trim() };
 };
 
-const ASK = "(?:(?:і|й|та|а|и|and|please)\\s+)?(?:нагадай(?:те)?|нагадати|напомни(?:те)?|напомнить|попередь(?:те)?|предупреди(?:те)?|remind\\s+me|warn\\s+me|(?:give|send)\\s+me\\s+a\\s+(?:heads[\\s-]up|reminder))(?:\\s+(?:мені|мне|мене|меня))?";
+const ASK = "(?:(?:і|й|та|а|и|and|please)\\s+)?(?:нагадай(?:те)?|нагадуй(?:те)?|нагадати|напомни(?:те)?|напоминай(?:те)?|напомнить|попередь(?:те)?|предупреди(?:те)?|remind\\s+me|warn\\s+me|(?:give|send)\\s+me\\s+a\\s+(?:heads[\\s-]up|reminder))(?:\\s+(?:мені|мне|мене|меня))?";
 const HOW_LONG = `півтори\\s+години|полтора\\s+часа|an\\s+hour\\s+and\\s+a\\s+half|півгодини|пів\\s*години|полчаса|half\\s+an\\s+hour|годину|час|an\\s+hour|(?:${COUNT}(?:\\s+[${W}]+)?)\\s+(?:${HOURS}|${MINUTES})`;
-const AHEAD = "(?:\\s+(?:(?:до|before)(?:\\s+(?:цього|того|початку|зустрічі|этого|начала|встречи|it|that|the\\s+(?:meeting|start)))?|раніше|раньше|заздалегідь|заранее|наперед|earlier|ahead|in\\s+advance))";
+const AHEAD = "(?:\\s+(?:(?:до|before)(?:\\s+(?:цього|того|початку|зустрічі|співбесіди|этого|начала|встречи|собеседования|интервью|інтерв'ю|нього|неї|них|него|не[её]|it|that|the\\s+(?:meeting|interview|start)))?|перед(?:\\s+(?:цим|ним|нею|этим|ней|початком|началом|зустріччю|співбесідою|встречей|собеседованием|интервью|інтерв'ю))?|раніше|раньше|заздалегідь|заранее|наперед|earlier|ahead|in\\s+advance))";
 const LEAD = new RegExp(`[,;]?\\s*(?<![${W}])${ASK}\\s+(?:за\\s+(${HOW_LONG})${AHEAD}?|(${HOW_LONG})${AHEAD})(?=\\s*(?:$|[.,;!?])|\\s)[.,;!?]?`, "i");
 /** What begins another plan after a lead without a full stop: "…remind me half an hour before and also buy bread". */
 const ANOTHER = /^\s*(?:$|[.,;!?])|^\s+(?:і|й|та|а|и|and|also|then|потім|потом|ще|ещё|еще|також|также)\s/i;
@@ -75,6 +75,17 @@ export const readLead = (text: string, now: Date): { minutes: number | null; res
   if (after.replace(/[\s.,;!?]/g, "") !== "" && (before === "" || parseDate(before, now).explicitTime) && !/^(?:[\s,]*)$/.test(after)) return { minutes, rest: before, next: after.trim() };
   return { minutes, rest: `${text.slice(0, match.index)} ${text.slice(match.index + match[0].length)}`.replace(/\s{2,}/g, " ").trim() };
 };
+/** "Before the interview remind me to prepare half an hour before it": a thing to do ahead of the plan that was named just before. `before`: what stands in front of it. */
+const AHEAD_OF = new RegExp(`(?<![${W}])(?:(?:перед|before)\\s+(?:[^\\s,.;]+\\s*,?\\s+){1,3})?(?:(?:мені|мне)\\s+)?${ASK}\\s+(?:to\\s+)?(?!за\\s)([^,.;!?]+?),?\\s+(?:за\\s+(${HOW_LONG})\\s+(?:до|перед)|(${HOW_LONG})\\s+before)(?:\\s+[^\\s,.;]+){0,2}\\s*[.!?]*$`, "i");
+export const readAhead = (text: string, now: Date): { before: string; title: string; minutes: number } | null => {
+  const match = AHEAD_OF.exec(text);
+  if (match === null) return null;
+  const [title, minutes] = [match[1] ?? "", leadMinutes(match[2] ?? match[3] ?? "")];
+  // With a day or an hour of its own it is a plan like any other.
+  return isLead(minutes) && dateSpans(title, now).length === 0 && dateSpans(match[0].slice(match[0].indexOf(title) + title.length), now).every(({ hasDay }) => !hasDay)
+    ? { before: text.slice(0, match.index).trim(), title, minutes } : null;
+};
+
 /** "Print the report 15 minutes before the call at 12": a distance that nobody has counted. */
 export const hasDistance = (text: string): boolean => new RegExp(`(?<![${W}])(?:${HOW_LONG})\\s+(?:до|before|після|после|after)(?![${W}])`, "i").test(text);
 

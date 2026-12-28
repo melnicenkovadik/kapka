@@ -46,7 +46,7 @@ const Bones = () => {
 type Props = { note: Note; folder?: Folder; query?: string };
 export const NoteRow = memo(({ note, folder, query = "" }: Props) => {
   const lang = useI18n();
-  const { t, when } = lang;
+  const { t, when, planTime } = lang;
   const title = noteTitle(note, lang);
   const text = plainText(query === "" ? note.body : withoutMarks(note.body)).trim();
   const isSorting = note.sortState === "sorting";
@@ -64,7 +64,13 @@ export const NoteRow = memo(({ note, folder, query = "" }: Props) => {
           <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
             {folder === undefined ? null : <Txt v="caption" weight="600" color="accent">{folder.name}</Txt>}
             {onPhoto ? <Txt v="caption" color="textMuted">{t("foundInPhoto")}</Txt> : null}
-            {note.openReminders > 0 ? <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}><Tint icon="bell" color="textMuted" size={16} /><Txt v="caption" color="textMuted">{note.openReminders}</Txt></View> : null}
+            {note.nextPlan === null ? null : (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1 }}>
+                <Tint icon="bell" color="textMuted" size={16} />
+                <Txt v="caption" color="textMuted" numberOfLines={1} style={{ flexShrink: 1 }}>{[note.nextPlan.dueAt === null ? null : planTime(note.nextPlan.dueAt, note.nextPlan.allDay), note.nextPlan.title].filter((part) => part !== null).join(", ")}</Txt>
+                {note.openReminders > 1 ? <Txt v="caption" color="textMuted" tabular>{`+${note.openReminders - 1}`}</Txt> : null}
+              </View>
+            )}
             {note.sortState === "failed" ? <Txt v="caption" color="danger">{t("sortFailed")}</Txt> : null}
           </View>
         )}

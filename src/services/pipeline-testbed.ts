@@ -1,13 +1,10 @@
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { beforeEach, vi } from "vitest";
+import { testDb } from "@/db/test-db";
 import type { StructureResponse, TextModel } from "@/kapka-ai";
 
 /** The real schema and SQL in a real SQLite; only the model is made up. */
-const world = vi.hoisted(() => ({ file: "", sql: (_: string): string => "", model: null as TextModel | null, isComing: false, comes: { id: "gemma4-e2b" } as { id: string; isSmall?: true } | null, source: "model", locale: "uk-UA", undo: undefined as (() => void) | undefined }));
+const world = vi.hoisted(() => ({ sql: (_: string): string => "", model: null as TextModel | null, isComing: false, comes: { id: "gemma4-e2b" } as { id: string; isSmall?: true } | null, source: "model", locale: "uk-UA", undo: undefined as (() => void) | undefined }));
 const literal = (value: unknown): string => (value === null || value === undefined ? "NULL" : typeof value === "number" ? String(value) : `'${String(value).replace(/'/g, "''")}'`);
 vi.mock("@/db/client", () => {
   const fill = (sql: string, params: unknown[]) => { let at = 0; return sql.replace(/\?/g, () => literal(params[at++])); };
@@ -26,14 +23,14 @@ vi.mock("./files", () => ({ mediaUri: (file: string) => file }));
 vi.mock("./entitlement", () => ({ isPro: () => true }));
 vi.mock("./phone-models", () => ({ isModelComing: () => world.isComing, activePhoneModel: () => world.comes, modelToCome: () => world.comes, usePhoneModels: vi.fn(), tidyModel: {} }));
 vi.mock("./bridge", () => ({ BRIDGE_ENGINE: "bridge" }));
-vi.mock("./ai", () => ({ activeModel: async () => world.model, canTidy: () => true, readySource: () => world.source, needsConsent: () => false, problemOf: (error: Error) => (error.message === "bad" ? "bad_output" : "busy") }));
+vi.mock("./ai", () => ({ activeModel: async () => world.model, canTidy: () => true, readySource: () => world.source, ownSource: () => world.source, needsConsent: () => false, problemOf: (error: Error) => (error.message === "bad" ? "bad_output" : "busy") }));
 const { MIGRATIONS } = await import("@/db/migrations");
 const { kvGet, kvSet } = await import("@/db/kv");
-const { createNote, getNote, listNotes, resetStuckSorting, restoreNote, trashNote } = await import("@/db/notes");
+const { countOpen, createNote, getNote, listNotes, resetStuckSorting, restoreNote, trashNote } = await import("@/db/notes");
 const { createFolder, deleteFolder } = await import("@/db/folders");
 const { createReminder, deleteReminder, getReminder, listForNote, listOpen, markDone, moveToTomorrow, rollEvents, snoozeReminder, updateReminder } = await import("@/db/reminders");
 const { addPlans, bringNoteBack, findPlans, processNote, sortWaiting, undoSorting } = await import("./pipeline");
-const { closeOffers, offersOf, openOffers } = await import("./pipeline");
+const { bringOfferBack, closeOffers, dropOffer, freshOffers, offersOf, openOffers, processAdded } = await import("./pipeline");
 const { leaveOrder } = await import("./pipeline");
 const { makeMissing, orderOf, redoOrders, undoOrders } = await import("./orders");
 const { planAction } = await import("@/lib/actions");
@@ -46,9 +43,12 @@ const { getFolder, listFolders } = await import("@/db/folders");
 const { setTags, updateNote } = await import("@/db/notes");
 
 let work = "";
+// WHY: two notes of one millisecond have no order, and a person never writes them so.
+const clock = Date.now.bind(Date);
+let tick = 0;
 beforeEach(() => {
-  world.file = path.join(mkdtempSync(path.join(tmpdir(), "kapka-")), "db");
-  world.sql = (sql) => execFileSync("sqlite3", ["-json", world.file], { input: `PRAGMA foreign_keys = ON;\n${sql};`, encoding: "utf8" });
+  vi.spyOn(Date, "now").mockImplementation(() => (tick = Math.max(tick + 1, clock())));
+  world.sql = testDb();
   world.sql(MIGRATIONS.join("\n"));
   vi.spyOn(console, "warn").mockReturnValue();
   kvSet("settings", JSON.stringify({ aiSource: "model" }));
@@ -60,4 +60,4 @@ const model = (structure: () => Promise<StructureResponse>): TextModel => ({ eng
 const WORK_NOTE = "Завтра о дев'ятій надіслати звіт клієнту по проєкту";
 
 // WHY one list at the end: vitest does not allow `export const` for what is hoisted.
-export { MIGRATIONS, WORK_NOTE, addPlans, answer, applySuggest, bringNoteBack, closeOffers, closeSuggest, createFolder, createNote, createReminder, deleteFolder, deleteReminder, dropSuggest, dropTidy, findPlans, getBatch, getFolder, getNote, getReminder, kvGet, kvSet, leaveOrder, listFolders, listForNote, listNotes, listOpen, makeMissing, markDone, model, moveToTomorrow, nameProposed, noteChanges, offersOf, openOffers, orderOf, planAction, processNote, proposalNow, redoOrders, replaceText, resetStuckSorting, restoreNote, resumeSuggest, resumeTidy, rollEvents, runActions, screen, setTags, snoozeReminder, sortWaiting, startSuggest, startTidy, stopTidy, suggestNow, tickProposed, tickRemoved, tidyNow, titleOf, trashNote, undoBatch, undoOrders, undoSorting, undoTidy, undoTidyOf, unseenBatch, updateNote, updateReminder, work, world };
+export { MIGRATIONS, WORK_NOTE, addPlans, answer, applySuggest, bringNoteBack, bringOfferBack, closeOffers, dropOffer, closeSuggest, countOpen, createFolder, createNote, createReminder, deleteFolder, deleteReminder, dropSuggest, dropTidy, findPlans, freshOffers, getBatch, getFolder, getNote, getReminder, kvGet, kvSet, leaveOrder, listFolders, listForNote, listNotes, listOpen, makeMissing, markDone, model, moveToTomorrow, nameProposed, noteChanges, offersOf, openOffers, orderOf, planAction, processAdded, processNote, proposalNow, redoOrders, replaceText, resetStuckSorting, restoreNote, resumeSuggest, resumeTidy, rollEvents, runActions, screen, setTags, snoozeReminder, sortWaiting, startSuggest, startTidy, stopTidy, suggestNow, tickProposed, tickRemoved, tidyNow, titleOf, trashNote, undoBatch, undoOrders, undoSorting, undoTidy, undoTidyOf, unseenBatch, updateNote, updateReminder, work, world };

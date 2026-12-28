@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { joinSpeech } from "@/lib/speech-text";
-import { captureRecording, type Picture } from "@/services/capture";
+import { captureRecording, readAgain, type Picture } from "@/services/capture";
 import { deleteDraft, draftFolder, readDraft, saveDraftState } from "@/services/files";
 import { phoneSpeech, pickSpeech, type SpeechEngine, type SpeechProblem, type SpeechSession } from "@/services/speech";
 
@@ -31,7 +31,11 @@ export const useRecorder = (locale: string, typed: string): Recorder => {
   const [ms, setMs] = useState(0);
   const level = useSharedValue(0);
   const session = useRef<SpeechSession | null>(null);
-  const store = useRef({ base: "", takes: [] as string[], startedAt: 0, closed: false, spoken: "" });
+  const store = useRef({ base: "", takes: [] as string[], startedAt: 0, closed: false, spoken: "", shown: "", take: "", locale });
+  /** After a change of the language: the words on the screen are not all there are, and the text is made of the whole sound after saving. */
+  const [isLate, setLate] = useState(false);
+  const late = useRef(false);
+  const turn = useRef(Promise.resolve());
   const begin = useRef<(engine: SpeechEngine, live: boolean) => Promise<void>>(async () => undefined);
 
   const persist = useCallback(() => {
@@ -43,9 +47,12 @@ export const useRecorder = (locale: string, typed: string): Recorder => {
     session.current = null;
     if (current === null) return;
     const { text: said } = await current.stop();
-    store.current.base = joinSpeech(store.current.base, said);
+    if (!late.current) store.current.base = joinSpeech(store.current.base, said);
     store.current.spoken = store.current.base;
-    setText({ settled: store.current.base, live: "" });
+    // Words that are only a draft stay on the screen over a pause.
+    store.current.shown = joinSpeech(store.current.shown, said === "" ? store.current.take : said);
+    store.current.take = "";
+    setText({ settled: store.current.shown, live: "" });
     persist();
   }, [persist]);
 
@@ -76,9 +83,11 @@ export const useRecorder = (locale: string, typed: string): Recorder => {
         locale, directory: draftFolder(draftId).uri,
         onTake: (uri) => { store.current.takes.push(uri); persist(); },
         onText: (said) => {
-          const settled = joinSpeech(store.current.base, said.settled);
-          store.current.spoken = joinSpeech(settled, said.live);
-          setText({ settled, live: said.live });
+          store.current.take = joinSpeech(said.settled, said.live);
+          setText({ settled: joinSpeech(store.current.shown, said.settled), live: said.live });
+          // The phone's own engine reads the whole sound after saving, so its draft must not become the text of the note.
+          if (engine.id === "phone" || late.current) return;
+          store.current.spoken = joinSpeech(store.current.base, store.current.take);
           persist();
         },
         onLevel: (value) => {
@@ -105,24 +114,50 @@ export const useRecorder = (locale: string, typed: string): Recorder => {
     };
   }, [draftId, finishTake, level, locale, persist]);
 
-  // Starts at once and again when the language changes; what was already said stays.
+  /** WHY: Ukrainian heard as English is no words at all, and it stayed in the note after the person had put the language right. The sound is on the disk, so it is read once more. */
+  const hearAgain = useCallback(async (engine: SpeechEngine) => {
+    if (store.current.locale === locale) return;
+    store.current.locale = locale;
+    if (readDraft(draftId).bytes.length === 0) return;
+    // Words of the wrong language must not be saved meanwhile: a draft without words is read from its sound.
+    late.current = true;
+    store.current.base = "";
+    store.current.spoken = "";
+    persist();
+    const said = await readAgain(draftId, locale);
+    if (store.current.closed) return;
+    // The phone's own engine reads the whole sound after saving anyway.
+    late.current = said === null || engine.id === "phone";
+    setLate(said === null);
+    store.current.shown = said ?? "";
+    store.current.base = late.current ? "" : (said ?? "");
+    store.current.spoken = store.current.base;
+    setText({ settled: store.current.shown, live: "" });
+    persist();
+  }, [draftId, locale, persist]);
+
+  // Starts at once and again when the language changes.
   useEffect(() => {
     if (store.current.startedAt === 0) {
       store.current.startedAt = Date.now();
       if (typed !== "") persist();
     }
     let isCurrent = true;
-    void (async () => {
+    // One after another: two readers of the recogniser at once would hear each other's words.
+    turn.current = turn.current.then(async () => {
+      if (!isCurrent) return;
+      if (session.current !== null) setState("starting");
       await finishTake();
       const { engine, live } = await pickSpeech(locale);
+      if (isCurrent && !store.current.closed) await hearAgain(engine);
       if (isCurrent && !store.current.closed) await begin.current(engine, live);
-    })().catch((error: unknown) => {
+    }).catch((error: unknown) => {
       console.warn("recorder", error);
       setProblem("failed");
       setState("blocked");
     });
     return () => { isCurrent = false; };
-  }, [locale, typed, finishTake, persist]);
+  }, [locale, typed, finishTake, hearAgain, persist]);
 
   useEffect(() => {
     if (state !== "recording") return;
@@ -169,5 +204,5 @@ export const useRecorder = (locale: string, typed: string): Recorder => {
     const { bytes, text: said } = readDraft(await close());
     if (bytes.length === 0 && said === "") deleteDraft(draftId);
   }, [close, draftId]);
-  return { state, engine: picked?.engine.id ?? "system", live: picked?.live ?? true, problem, text, bars, level, ms, pause, resume, save, close, drop };
+  return { state, engine: picked?.engine.id ?? "system", live: (picked?.live ?? true) && !isLate, problem, text, bars, level, ms, pause, resume, save, close, drop };
 };

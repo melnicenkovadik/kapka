@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { structureText } from "./heuristic";
 import { parseDate } from "./parse-date";
-import { joinSpeech, withApostrophesOf } from "./speech-text";
+import { asSaid, joinSpeech, withApostrophesOf } from "./speech-text";
 
 // Thursday, 24 December 2026, 10:00. Texts exactly as a recogniser writes them: no full stops, numbers as words or digits.
 const NOW = new Date(2026, 11, 24, 10, 0);
@@ -131,5 +131,35 @@ describe("apostrophes", () => {
   it("a typed straight one stays", () => {
     expect(withApostrophesOf("у п'ятницю кіно", "Кіно з Дем'яном")).toBe("Кіно з Дем'яном");
     expect(withApostrophesOf("у п’ятницю кіно", "Кіно з Дем'яном")).toBe("Кіно з Дем’яном");
+  });
+});
+
+describe("an hour is kept as it was said", () => {
+  it.each([
+    ["завтра в 06:00 помыть полы", "завтра в 6 помыть полы"], ["о 06:30 вечеря", "о 6:30 вечеря"], ["в 06:00 утра зал", "в 6 утра зал"], ["At 6:00 play Dota", "At 6 play Dota"],
+    ["alle 11:00 riunione", "alle 11 riunione"], ["с 09:00 до 18:00 работа", "с 09:00 до 18:00 работа"],
+    ["о 6:00 (?) зустріч", "о 6:00 (?) зустріч"], ["в 18:00 и в 12:00", "в 18:00 и в 12:00"], ["в 16:00", "в 16:00"], ["рейс 06:00", "рейс 06:00"], ["at 10:00-11:00", "at 10:00-11:00"],
+  ])("%s", (heard, kept) => { expect(asSaid(heard)).toBe(kept); });
+  it.each([["fr-FR", "Demain à 09:00 appeler Marie"], ["fr-FR", "Demain vers 08:00 appeler Marie"], ["de-DE", "Morgen um 09:00 Anna anrufen"], ["de-DE", "Morgen von 09:00 Anna anrufen"], ["it-IT", "Domani per le 09:00 chiamare Marco"], ["es-ES", "Mañana a las 09:00 llamar a Marta"], ["en-US", "Tomorrow from 09:00 call Mary"], ["uk-UA", "Завтра з 09:00 подзвонити Олі"], ["ru-RU", "Завтра с 09:00 позвонить Оле"]])("%s keeps its hour: %s", (locale, heard) => {
+    const [plan] = structureText({ text: asSaid(heard), locale, now: NOW, timezone: "Europe/Kyiv", source: "voice", folders: [] }).items;
+    expect([plan?.allDay, plan?.dueAt?.slice(5, 16)]).toEqual([false, heard.includes("08:00") ? "12-25T08:00" : "12-25T09:00"]);
+  });
+  // The rules left a half of the hour in the name: "З конференція".
+  it.each([["en-US", "Tomorrow from 9:00 meeting", "Meeting"], ["en-US", "Call Mary tomorrow after 9:00", "Call Mary"], ["uk-UA", "Завтра з 9:00 конференція", "Конференція"], ["uk-UA", "Завтра з дев’ятої ранку конференція", "Конференція"], ["ru-RU", "Завтра с 9:00 конференция", "Конференция"], ["ru-RU", "Завтра с девяти утра конференция", "Конференция"], ["ru-RU", "Завтра после 9:00 позвонить Оле", "Позвонить Оле"],
+    ["fr-FR", "Demain après 9:00 appeler Marie", "Appeler Marie"], ["de-DE", "Morgen von 9:00 Anna anrufen", "Anna anrufen"], ["it-IT", "Domani per le 9:00 chiamare Marco", "Chiamare Marco"], ["es-ES", "Mañana para las 9:00 llamar a Marta", "Llamar a Marta"], ["es-ES", "Mañana después de las 9:00 llamar a Marta", "Llamar a Marta"], ["uk-UA", "Завтра зустріч з Олею о 9:00", "Зустріч з Олею"],
+  ])("%s, the name has nothing of the hour: %s", (locale, text, title) => {
+    expect(structureText({ text, locale, now: NOW, timezone: "Europe/Kyiv", source: "voice", folders: [] }).items.map((plan) => [plan.title, plan.dueAt?.slice(5, 16)])).toEqual([[title, "12-25T09:00"]]);
+  });
+  it("in a week, as Ukrainians also say it", () => {
+    expect(plans("За тиждень оплатити оренду, 10 числа переказати гроші мамі")).toEqual(["Оплатити оренду | 12-31", "Переказати гроші мамі | 01-10"]);
+  });
+  it("an hour in words takes its 'at' and 'by' with it", () => {
+    expect(plans("Tomorrow at six pm call Olga, and on Saturday at 9:00 buy bread")).toEqual(["Call Olga | 12-25T18:00", "Buy bread | 12-26T09:00"]);
+    expect(plans("Tomorrow by six pm pay rent, and on Saturday at 9:00 buy bread")).toEqual(["Pay rent | 12-25T18:00", "Buy bread | 12-26T09:00"]);
+  });
+  it("so six is the evening, and the morning only where it was said", () => {
+    expect(plans(joinSpeech("", "завтра в 06:00 помыть полы"))).toEqual(["Помыть полы | 12-25T18:00"]);
+    expect(plans(joinSpeech("", "завтра в 06:00 утра помыть полы"))).toEqual(["Помыть полы | 12-25T06:00"]);
+    expect(plans(joinSpeech("", "завтра в 03:00 играть в доту"))).toEqual(["Играть в доту | 12-25T15:00"]);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendSpeech, applyEdit, parseTitles } from "./ask";
+import { appendSpeech, applyEdit, parseTitles, withoutEmpty } from "./ask";
 import { checklistFrom, titlesFrom } from "./heuristic";
 
 const NOW = new Date(2026, 11, 24, 10, 0);
@@ -7,7 +7,11 @@ const all = (body: string) => ({ from: 0, to: body.length });
 
 describe("applyEdit", () => {
   it("replaces only the selection", () => expect(applyEdit("one two three", { from: 4, to: 7 }, "fix", "2")).toBe("one 2 three"));
-  it("puts a summary above and keeps the note", () => expect(applyEdit("long text", all("long text"), "summarize", "short")).toBe("short\n\nlong text"));
+  it("a summary takes the place of the text", () => {
+    expect(applyEdit("long text", all("long text"), "summarize", "short")).toBe("short");
+    expect(applyEdit("one two three", { from: 4, to: 7 }, "summarize", "2")).toBe("one 2 three");
+  });
+  it("empty boxes and gaps go away, boxes with words and a dash in a sentence stay", () => expect(withoutEmpty("- [ ] \nMilk\n\n\n\n- [x] bread\n- [ ]\n-\n- [x] \ncome - go\n")).toBe("Milk\n\n- [x] bread\ncome - go"));
   it("continues a sentence on the same line", () => expect(applyEdit("It rained.\n", all("It rained.\n"), "continue", "Then it stopped.")).toBe("It rained. Then it stopped."));
   it("continues a list on a new line", () => expect(applyEdit("- [ ] milk", all("- [ ] milk"), "continue", "- [ ] bread")).toBe("- [ ] milk\n- [ ] bread"));
   it("continues a selection in the middle", () => expect(applyEdit("One. Two.", { from: 0, to: 4 }, "continue", "More.")).toBe("One. More. Two."));

@@ -216,7 +216,7 @@ export default function Sorted() {
   const items = useLive(useCallback(() => listForNote(id).filter(({ doneAt }) => doneAt === null), [id]));
   const made = useLive(useCallback(() => madePlans(id), [id]));
   const offers = useLive(useCallback(() => offersOf(id), [id]));
-  // Seen here, so Home does not ask again.
+  // Seen here, so Home does not ask again. They wait in the note.
   useEffect(() => () => closeOffers(id), [id]);
   // Whoever has ticked one of them knows it already.
   const knowsOffers = useLive(() => kvGet("offersKnown") !== null);
